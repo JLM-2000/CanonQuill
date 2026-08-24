@@ -214,13 +214,17 @@ Google will not let you create an OAuth client until this exists.
 
 ### Point Canon Quill at it
 
-12. Create `.env` in the project root and point it at the file you just downloaded:
+12. Create `.env` in the project root and point it at the file you just downloaded. A
+repository-local credential can use a relative path:
 
 ```
-GOOGLE_OAUTH_CLIENT_JSON=/absolute/path/to/credentials.json
+GOOGLE_OAUTH_CLIENT_JSON=./client_secret_410394562898-tdsd8on4si84ufub9dpn445ejqs63s48.apps.googleusercontent.com.json
 ```
 
-**Any platform's path style works.** Canon Quill translates between them, so you can paste whatever your file browser gave you:
+Relative paths are resolved from the project directory when Canon Quill is started
+there. Absolute paths also work, and **any platform's path style works** for them.
+Canon Quill translates between Windows, WSL, macOS, and Linux paths, so you can paste
+whatever your file browser gave you:
 
 | You are on | Write | Notes |
 |---|---|---|
@@ -275,7 +279,7 @@ This is worth knowing if you connected early on: the first version requested `dr
 | Message | Cause |
 |---|---|
 | `access_denied` | You are not in the test users list, or the app is in Testing and you signed in with a different account. |
-| `must point to a Google OAuth desktop credentials JSON file` | The path is wrong, relative, or the file is a service-account key rather than an OAuth client. |
+| `must point to a Google OAuth desktop credentials JSON file` | The path is wrong, or the file is a service-account key rather than an OAuth client. |
 | `redirect_uri_mismatch` | The client is a *Web application*. Create a **Desktop app** client instead. |
 | Worked last week, fails now | Test-mode refresh token expired. Re-authorise, then publish the consent screen. |
 
@@ -554,7 +558,7 @@ revoked, and the Studio says which rather than reporting a generic failure.
 
 **"No book selected."** Create one, in the Studio or with `npm run book:new -- "Title"`.
 
-**Drive says not connected.** Check that `.env` exists, that `GOOGLE_OAUTH_CLIENT_JSON` is an absolute path, and that the file is an OAuth client of type *Desktop app* rather than a service account key.
+**Drive says not connected.** Check that `.env` exists, that `GOOGLE_OAUTH_CLIENT_JSON` points to an existing file, and that the file is an OAuth client of type *Desktop app* rather than a service account key.
 
 **A folder does not show up when browsing.** The `drive.file` scope only exposes files you have selected or that Canon Quill created. This is the intended trade-off.
 

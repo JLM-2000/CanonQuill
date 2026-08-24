@@ -36,6 +36,15 @@ function renderBlock(block: string): string {
     return `<ul>${items}</ul>`;
   }
 
+  if (/^\d+\. /.test(trimmed)) {
+    const items = trimmed
+      .split(/\r?\n/)
+      .filter((line) => /^\d+\. /.test(line))
+      .map((line) => `<li>${inline(line.replace(/^\d+\. /, ""))}</li>`)
+      .join("");
+    return `<ol>${items}</ol>`;
+  }
+
   if (/^-{3,}$/.test(trimmed)) return "<hr />";
 
   return `<p>${lines.map(inline).join("<br />")}</p>`;

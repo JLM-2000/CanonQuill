@@ -253,7 +253,7 @@ async function loadOAuthCredentials(): Promise<OAuthClientConfig> {
     throw new Error(
       "GOOGLE_OAUTH_CLIENT_JSON is not set.\n" +
         "  Add it to .env in the project root, or export it before starting the Studio:\n" +
-        "    GOOGLE_OAUTH_CLIENT_JSON=/absolute/path/to/credentials.json\n" +
+        "    GOOGLE_OAUTH_CLIENT_JSON=./credentials.json\n" +
         "  Then restart the Studio so it picks up the change."
     );
   }

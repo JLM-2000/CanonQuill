@@ -54,6 +54,9 @@ export interface OpenQuestion {
   id: string;
   /** Analysis gap this question resolves, when it came from the intake plan. */
   key?: string;
+  /** Review questions are raised by a completed chapter run, not intake. */
+  source?: "intake" | "chapter_review";
+  chapter?: number;
   phase: PhaseId;
   askedBy: string;
   question: string;
@@ -103,6 +106,15 @@ export interface ChapterRecord {
   updatedAt?: string;
 }
 
+export type ChapterReviewDisposition = "approved" | "changes_requested" | "cancelled";
+
+export interface ChapterReviewRecord {
+  chapter: number;
+  disposition: ChapterReviewDisposition;
+  note?: string;
+  updatedAt: string;
+}
+
 /**
  * Which provider runs the writing, and how it authenticates.
  * The credential itself is never stored here, only the choice.
@@ -134,12 +146,15 @@ export interface RunState {
   status: "idle" | "running" | "halted" | "complete";
   /** Which provider assignment owns the run. */
   role: "analysis" | "drafting" | null;
+  /** Provider that created the saved native session, if any. */
+  provider: ProviderId | null;
   /** Which chapter was in flight when it stopped. */
   chapter: number | null;
   reason: HaltReason | null;
   /** What the agent reported, verbatim. */
   detail: string | null;
   haltedAt: string | null;
+  finishedAt: string | null;
   startedAt: string | null;
   /** Provider-native conversation session, when the runtime exposes one. */
   providerSessionId: string | null;
@@ -237,6 +252,8 @@ export interface StudioState {
   chapterChats: Record<string, ChapterChatMessage[]>;
   projectAnalysis: ProjectAnalysisState;
   chapters: ChapterRecord[];
+  /** The author's disposition at the chapter review gate. */
+  chapterReviews: Record<string, ChapterReviewRecord>;
   /** Null when starting from scratch. */
   manuscript: ExistingManuscript | null;
   /** True after the author chooses a draft or explicitly starts fresh. */
@@ -344,13 +361,14 @@ export function emptyState(slug: string, projectName = "Untitled Book"): StudioS
       continuedAt: null
     },
     chapters: [],
+    chapterReviews: {},
     manuscript: null,
     manuscriptReviewed: false,
     writingConfirmed: false,
     preparationReviewed: false,
     preparationNotes: {},
     directions: [],
-    run: { status: "idle", role: null, chapter: null, reason: null, detail: null, haltedAt: null, startedAt: null, providerSessionId: null, delegatedSessions: [] },
+    run: { status: "idle", role: null, provider: null, chapter: null, reason: null, detail: null, haltedAt: null, finishedAt: null, startedAt: null, providerSessionId: null, delegatedSessions: [] },
     ledger: emptyLedger(projectName, 0),
     styleCorpus: { built: false, label: "", passageCount: 0, wordCount: 0, builtAt: null, continuedAt: null, excluded: [], notes: "", documentStats: [] },
     createdAt: now,
@@ -399,6 +417,7 @@ export async function loadState(slug: string): Promise<StudioState> {
         ...base.run,
         ...(parsed.run ?? {}),
         role: parsed.run?.role === "analysis" ? "analysis" as const : parsed.run?.role === "drafting" ? "drafting" as const : null,
+        provider: parsed.run?.provider === "anthropic" || parsed.run?.provider === "openai" ? parsed.run.provider : null,
         providerSessionId: typeof parsed.run?.providerSessionId === "string" ? parsed.run.providerSessionId : null,
         delegatedSessions: Array.isArray(parsed.run?.delegatedSessions)
           ? parsed.run.delegatedSessions.filter((session): session is DelegatedSession => Boolean(session && typeof session.sessionId === "string" && typeof session.agent === "string"))

@@ -5,6 +5,8 @@ import {
   describeClaudeEvent,
   describeNestedPart,
   humanizeRuntimeText,
+  inferProgress,
+  isTerminalTranscriptStop,
   inferReason,
   orchestratorRules
 } from "../src/studio/runner.js";
@@ -81,6 +83,7 @@ describe("runtime command", () => {
     expect(prompt).toContain("formatting-references.md");
     expect(prompt).toContain("Drive-extracted references");
     expect(prompt).toContain("Never edit or write anything under logs");
+    expect(prompt).toContain("never Read one whole");
     expect(buildPrompt({ projectName: "The Tide House", slug: "the-tide-house", resumeSessionId: "session-123" }))
       .toContain("resuming the provider conversation");
   });
@@ -109,6 +112,11 @@ describe("runtime command", () => {
 });
 
 describe("reading the runtime stream", () => {
+  it("does not mark a delegated agent done at an intermediate tool turn", () => {
+    expect(isTerminalTranscriptStop("tool_use")).toBe(false);
+    expect(isTerminalTranscriptStop("end_turn")).toBe(true);
+  });
+
   it("describes nested agent text and tool activity without exposing tool output", () => {
     expect(describeNestedPart({ type: "text", text: "Reading the selected material." })).toBe("Reading the selected material.");
     expect(describeNestedPart({ type: "tool", tool: "Read", state: { status: "running", input: { file_path: "/tmp/source.md" } } }))
@@ -152,6 +160,10 @@ describe("reading the runtime stream", () => {
     ]);
     expect(described[1].kind).toBe("step");
     expect(described[1].sessionId).toBe("task-1");
+  });
+
+  it("does not turn long runtime reports into truncated progress details", () => {
+    expect(inferProgress("## Where the book actually is I read the saved workspace, the project analysis, the decision log, and the preparation artifacts before continuing with the chapter review and author gate. T".repeat(3))).toBeNull();
   });
 
   it("keeps delegation tool names out of the author-facing activity", () => {

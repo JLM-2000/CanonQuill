@@ -53,6 +53,7 @@ import {
   type SelectedSource,
   type ChapterChatMessage,
   type ExistingManuscriptSection,
+  type ChapterReviewDisposition,
   type StudioState
 } from "./state.js";
 import {
@@ -202,7 +203,7 @@ export function createStudioApp() {
       "utf8"
     );
 
-    const state = await updateState(slug, (current) => {
+    let state = await updateState(slug, (current) => {
       current.manuscript = {
         driveId,
         name: meta.name,
@@ -400,10 +401,12 @@ export function createStudioApp() {
       current.run = {
         status: "running",
         role,
+        provider,
         chapter,
         reason: null,
         detail: null,
         haltedAt: null,
+        finishedAt: null,
         startedAt: new Date().toISOString(),
         providerSessionId: options.resumeSessionId ?? null,
         delegatedSessions: options.resumeDelegatedSessions ?? []
@@ -425,9 +428,40 @@ export function createStudioApp() {
     const nextPlanned = state.chapters.find((chapter) => chapter.status !== "approved");
     if (nextPlanned) return nextPlanned.number;
     if (!state.manuscript) return null;
-    return state.manuscript.lastChapterComplete
+    const manuscriptNext = state.manuscript.lastChapterComplete
       ? state.manuscript.chapterCount + 1
       : state.manuscript.chapterCount;
+    const plannedNext = state.chapters.length
+      ? Math.max(...state.chapters.map((chapter) => chapter.number)) + 1
+      : manuscriptNext;
+    return Math.max(manuscriptNext, plannedNext);
+  }
+
+  async function syncChapterRecords(slug: string, state: StudioState): Promise<StudioState> {
+    const directory = workspacePaths(slug).chapters;
+    let names: string[];
+    try { names = await readdir(directory); } catch { return state; }
+    const numbers = new Set<number>();
+    for (const name of names) {
+      const match = /^chapter-(\d+)(?:-(?:draft|edited))?\.md$/i.exec(name);
+      if (match) numbers.add(Number(match[1]));
+    }
+    const missing = [...numbers].filter((number) => !state.chapters.some((chapter) => chapter.number === number));
+    if (!missing.length) return state;
+    return updateState(slug, (current) => {
+      const now = new Date().toISOString();
+      for (const number of missing) {
+        const review = current.chapterReviews?.[String(number)]?.disposition;
+        const status = review === "approved"
+          ? "approved"
+          : review === "changes_requested"
+            ? "needs_work"
+            : current.run.status === "complete" && current.run.chapter === number
+              ? "validated"
+              : "drafted";
+        current.chapters.push({ number, title: `Chapter ${number}`, synopsis: "", status, issues: [], updatedAt: now });
+      }
+    });
   }
 
   type OutputKind = "book" | "chapter";
@@ -468,20 +502,28 @@ export function createStudioApp() {
     const validationPath = [`chapter-${padded}-validation.md`, `chapter-${number}-validation.md`, `chapter-${padded}-validation.json`, `chapter-${number}-validation.json`, `chapter-${padded}-validation-report.json`, `chapter-${number}-validation-report.json`]
       .map((name) => path.join(chapterDirectory, name))
       .find((candidate) => existsSync(candidate));
-    if (!validationPath) return null;
+    const reviewReportPath = await reviewArtifactPath(slug, number);
+    if (!validationPath && !reviewReportPath) return null;
 
+    const reviewState = state.run.status === "complete"
+      ? await ensureChapterReviewQuestion(slug, number)
+      : state;
     const markdown = await readFile(markdownPath, "utf8");
-    if (!formattingFollowsDirections(state, number, markdown)) return null;
-    const validation = await readFile(validationPath, "utf8");
+    if (!formattingFollowsDirections(reviewState, number, markdown)) return null;
+    const validation = validationPath ? await readFile(validationPath, "utf8") : "";
     let passed = /(?:^|\n)\s*Transition:\s*pass_(?:chapter_by_chapter|whole_book)\b/i.test(validation);
-    if (!passed && validationPath.endsWith(".json")) {
+    if (!passed && validationPath?.endsWith(".json")) {
       try {
         const report = JSON.parse(validation) as { transition?: unknown; result?: { transition?: unknown } };
         const transition = report.transition ?? report.result?.transition;
         passed = transition === "pass_chapter_by_chapter" || transition === "pass_whole_book";
       } catch { /* an unreadable report cannot open the output gate */ }
     }
-    if (!passed) return null;
+    const reviewReady = reviewState.run.status === "complete"
+      && reviewState.chapterReviews?.[String(number)]?.disposition !== "cancelled"
+      && !reviewState.questions.some((question) => question.source === "chapter_review" && question.chapter === number && question.answer === undefined)
+      && Boolean(reviewReportPath);
+    if (!passed && !reviewReady) return null;
 
     // A halted or active run must not expose an edited file it changed after starting.
     if (state.run.chapter === number && state.run.status !== "complete" && state.run.startedAt) {
@@ -489,6 +531,109 @@ export function createStudioApp() {
       if (Number.isFinite(startedAt) && (await stat(markdownPath)).mtimeMs >= startedAt) return null;
     }
     return markdownPath;
+  }
+
+  async function reviewChapterMarkdownPath(slug: string, number: number): Promise<string | null> {
+    const chapterDirectory = workspacePaths(slug).chapters;
+    const padded = String(number).padStart(2, "0");
+    return [
+      `chapter-${padded}.md`,
+      `chapter-${number}.md`,
+      `chapter-${padded}-edited.md`,
+      `chapter-${number}-edited.md`,
+      `chapter-${padded}-draft.md`,
+      `chapter-${number}-draft.md`
+    ]
+      .map((name) => path.join(chapterDirectory, name))
+      .find((candidate) => existsSync(candidate)) ?? null;
+  }
+
+  async function reviewArtifactPath(slug: string, number: number): Promise<string | null> {
+    const chapterDirectory = workspacePaths(slug).chapters;
+    const padded = String(number).padStart(2, "0");
+    return [
+      `chapter-${padded}-review.md`,
+      `chapter-${number}-review.md`,
+      `chapter-${padded}-validation-report.json`,
+      `chapter-${number}-validation-report.json`,
+      `chapter-${padded}-validation.md`,
+      `chapter-${number}-validation.md`
+    ]
+      .map((name) => path.join(chapterDirectory, name))
+      .find((candidate) => existsSync(candidate)) ?? null;
+  }
+
+  async function reviewQuestionCandidates(slug: string, chapter: number): Promise<Array<{ key: string; text: string }>> {
+    const reportPath = await reviewArtifactPath(slug, chapter);
+    if (!reportPath) return [];
+    const report = await readFile(reportPath, "utf8");
+    const section = /##\s+\d+\.\s+(?:What is still open|What needs your ruling)([\s\S]*?)(?=\n##\s+\d+\.|$)/i.exec(report)?.[1]?.trim();
+    if (!section || /^(?:nothing|none|no author decisions remain)/i.test(section)) return [];
+    const modifiedAt = await stat(reportPath);
+    const baseKey = `chapter-review:${chapter}:${Math.trunc(modifiedAt.mtimeMs)}`;
+    const numbered = [...section.matchAll(/(?:^|\n)\s*\d+\.\s+\*\*([^*]+)\*\*\s*([\s\S]*?)(?=\n\s*\d+\.\s+\*\*|$)/g)]
+      .map((match) => `${match[1].trim()}: ${match[2].trim()}`)
+      .filter(Boolean);
+    const specific = /\*\*A small question for you\.\*\*\s*([\s\S]*?)(?=\n\n\*\*One gate|\n\nEvery other|\n\nThree optional|$)/i.exec(section)?.[1]?.trim();
+    const texts = numbered.length ? numbered : specific ? [specific] : [section];
+    return texts.map((text, index) => ({
+      key: texts.length === 1 ? baseKey : `${baseKey}:${index}`,
+      text: `Chapter ${chapter}: ${text}`
+    }));
+  }
+
+  async function ensureChapterReviewQuestion(slug: string, chapter: number): Promise<StudioState> {
+    const candidates = await reviewQuestionCandidates(slug, chapter);
+    if (!candidates.length) return loadState(slug);
+    const current = await loadState(slug);
+    const prefix = `chapter-review:${chapter}:`;
+    const prior = current.questions.find((question) => question.source === "chapter_review" && question.chapter === chapter && question.key?.startsWith(prefix) && question.answer === undefined);
+    const additions = candidates.filter((candidate) => !current.questions.some((question) => question.key === candidate.key));
+    if (!additions.length && !prior) return current;
+    const updatedPrior = Boolean(prior && candidates.length === 1 && prior.question !== candidates[0].text);
+
+    const askedAt = new Date().toISOString();
+    const state = await updateState(slug, (next) => {
+      if (prior && candidates.length === 1) {
+        const question = next.questions.find((entry) => entry.id === prior.id);
+        if (question) question.question = candidates[0].text;
+      }
+      for (const candidate of additions) {
+        const question: OpenQuestion = {
+          id: randomUUID(),
+          key: candidate.key,
+          source: "chapter_review",
+          chapter,
+          phase: "review",
+          askedBy: "book-10-user-review",
+          question: candidate.text,
+          allowFreeText: true,
+          askedAt,
+          blocking: true
+        };
+        next.questions.push(question);
+        next.conversation.push({
+          id: randomUUID(),
+          role: "agent",
+          text: question.question,
+          questionId: question.id,
+          phase: question.phase,
+          createdAt: askedAt
+        });
+      }
+    });
+    if (additions.length || updatedPrior) {
+      await writeDecisionLog(slug);
+      await appendLog(slug, "audit", {
+        timestamp: askedAt,
+        stage: "review",
+        stageName: "Chapter review",
+        agent: "book-10-user-review",
+        event: "question_asked",
+        data: { chapter, keys: additions.map((candidate) => candidate.key), blocking: true }
+      });
+    }
+    return state;
   }
 
   async function resolveOutput(slug: string, state: StudioState, kind: OutputKind, format: "md" | "docx" | "pdf", requestedChapter?: number): Promise<OutputFile | null> {
@@ -515,7 +660,7 @@ export function createStudioApp() {
     if (!requestedChapter) {
       try {
         for (const name of await readdir(paths.chapters)) {
-          const match = /^chapter-(\d+)-(?:draft|edited)\.md$/i.exec(name);
+          const match = /^chapter-(\d+)(?:-(?:draft|edited))?\.md$/i.exec(name);
           if (match) numbers.add(Number(match[1]));
         }
       } catch { /* no chapter artifacts yet */ }
@@ -543,7 +688,7 @@ export function createStudioApp() {
     ]);
     try {
       for (const name of await readdir(paths.chapters)) {
-        const match = /^chapter-(\d+)-(?:draft|edited)\.md$/i.exec(name);
+        const match = /^chapter-(\d+)(?:-(?:draft|edited))?\.md$/i.exec(name);
         if (match) numbers.add(Number(match[1]));
       }
     } catch { /* no chapter artifacts yet */ }
@@ -584,6 +729,7 @@ export function createStudioApp() {
         reason: "cancelled",
         detail: "The Studio restarted while this run was going, so the run ended with it.",
         haltedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
         delegatedSessions: current.run.delegatedSessions
       };
     });
@@ -609,14 +755,16 @@ export function createStudioApp() {
 
     try {
       await updateState(slug, (current) => {
+        const finishedAt = new Date().toISOString();
         current.run = outcome.ok
-          ? { ...current.run, status: "complete", reason: null, detail: null, haltedAt: null, providerSessionId: outcome.providerSessionId, delegatedSessions: outcome.delegatedSessions }
+          ? { ...current.run, status: "complete", reason: null, detail: null, haltedAt: null, finishedAt, providerSessionId: outcome.providerSessionId, delegatedSessions: outcome.delegatedSessions }
           : {
             ...current.run,
             status: "halted",
             reason: outcome.reason ?? "other",
             detail: outcome.detail ? redactSensitiveText(outcome.detail).slice(0, 2000) : null,
-            haltedAt: new Date().toISOString(),
+            haltedAt: finishedAt,
+            finishedAt,
             providerSessionId: outcome.providerSessionId,
             delegatedSessions: outcome.delegatedSessions
           };
@@ -820,8 +968,9 @@ export function createStudioApp() {
       return;
     }
     const reconciled = await reconcileRun(slug);
+    const listed = await syncChapterRecords(slug, await hydrateExistingManuscript(slug, reconciled));
     res.json({
-      state: withDerived(await hydrateExistingManuscript(slug, reconciled)),
+      state: withDerived(listed),
       projects: await listProjects(),
       // Sent with the state so the client never keeps its own copy to drift.
       kinds: sourceKindLabels,
@@ -980,6 +1129,10 @@ export function createStudioApp() {
 
   app.patch("/api/engine", route(async (req, res) => {
     const slug = await requireSlug();
+    const currentState = await loadState(slug);
+    if (isRunning() || currentState.run.status === "running") {
+      throw new HttpError(409, "Finish or stop the current run before switching providers.");
+    }
     const { provider, authMethod, analysisProvider, analysisAuthMethod, draftingProvider, draftingAuthMethod, routing, models } = req.body ?? {};
 
     for (const value of [provider, analysisProvider, draftingProvider]) {
@@ -1001,6 +1154,14 @@ export function createStudioApp() {
     }
 
     const state = await updateState(slug, (current) => {
+      const previousAssignments = {
+        provider: current.engine.provider,
+        authMethod: current.engine.authMethod,
+        analysisProvider: current.engine.analysisProvider ?? current.engine.provider,
+        analysisAuthMethod: current.engine.analysisAuthMethod ?? current.engine.authMethod,
+        draftingProvider: current.engine.draftingProvider ?? current.engine.provider,
+        draftingAuthMethod: current.engine.draftingAuthMethod ?? current.engine.authMethod
+      };
       if (provider !== undefined) {
         current.engine.provider = provider;
         current.engine.draftingProvider = provider;
@@ -1041,6 +1202,19 @@ export function createStudioApp() {
       }
       if ([provider, authMethod, analysisProvider, analysisAuthMethod, draftingProvider, draftingAuthMethod, routing].some((value) => value !== undefined)) {
         current.engineReviewed = false;
+      }
+      const nextAssignments = {
+        provider: current.engine.provider,
+        authMethod: current.engine.authMethod,
+        analysisProvider: current.engine.analysisProvider ?? current.engine.provider,
+        analysisAuthMethod: current.engine.analysisAuthMethod ?? current.engine.authMethod,
+        draftingProvider: current.engine.draftingProvider ?? current.engine.provider,
+        draftingAuthMethod: current.engine.draftingAuthMethod ?? current.engine.authMethod
+      };
+      if (JSON.stringify(previousAssignments) !== JSON.stringify(nextAssignments)) {
+        // Provider-native sessions cannot be resumed across providers or auth modes.
+        current.run.providerSessionId = null;
+        current.run.delegatedSessions = [];
       }
     });
 
@@ -1853,7 +2027,7 @@ export function createStudioApp() {
         phase: question.phase,
         createdAt: question.answeredAt
       });
-      appendNextPlannedQuestion(current, question.answeredAt);
+       if (question.source !== "chapter_review") appendNextPlannedQuestion(current, question.answeredAt);
     });
     await writeDecisionLog(slug);
     await appendLog(slug, "audit", {
@@ -2305,10 +2479,12 @@ export function createStudioApp() {
       current.run = {
         status: "halted",
         role: current.run?.role ?? null,
+        provider: current.run?.provider ?? null,
         chapter: Number(req.body?.chapter) || current.run?.chapter || null,
         reason,
         detail,
         haltedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
         startedAt: current.run?.startedAt ?? null,
         providerSessionId: current.run?.providerSessionId ?? null,
         delegatedSessions: current.run?.delegatedSessions ?? []
@@ -2413,7 +2589,8 @@ export function createStudioApp() {
     }
     await phaseLogQueue;
     const state = await updateState(slug, (current) => {
-      current.run = { ...current.run, status: "halted", reason: "cancelled", detail: null, haltedAt: new Date().toISOString() };
+      const finishedAt = new Date().toISOString();
+      current.run = { ...current.run, status: "halted", reason: "cancelled", detail: null, haltedAt: finishedAt, finishedAt };
     });
     res.json(withDerived(state));
   }));
@@ -2474,12 +2651,84 @@ export function createStudioApp() {
     });
   }));
 
+  app.get("/api/run/review", route(async (_req, res) => {
+    const slug = await requireSlug();
+    let state = await syncChapterRecords(slug, await loadState(slug));
+    const chapter = state.run.chapter;
+    if (!chapter || state.run.status === "running") {
+      res.json({ review: null });
+      return;
+    }
+
+    state = await ensureChapterReviewQuestion(slug, chapter);
+
+    const prosePath = await reviewChapterMarkdownPath(slug, chapter);
+    const reportPath = await reviewArtifactPath(slug, chapter);
+    if (!prosePath || !reportPath) {
+      res.json({ review: null });
+      return;
+    }
+
+    const report = await readFile(reportPath, "utf8");
+    const preview = report.slice(0, 120_000);
+    res.json({ state: withDerived(state), questions: state.questions,
+      review: {
+        chapter,
+        disposition: state.chapterReviews?.[String(chapter)]?.disposition ?? null,
+        proseUrl: `/api/run/output/view?kind=chapter&chapter=${chapter}&review=1`,
+        reportUrl: `/api/run/review/view?chapter=${chapter}`,
+        preview,
+        truncated: report.length > preview.length
+      }
+    });
+  }));
+
+  app.get("/api/run/review/view", route(async (req, res) => {
+    const slug = await requireSlug();
+    const chapter = typeof req.query.chapter === "string" ? Number(req.query.chapter) : NaN;
+    if (!Number.isInteger(chapter) || chapter < 1) throw new HttpError(400, "Choose a valid chapter.");
+    const reportPath = await reviewArtifactPath(slug, chapter);
+    if (!reportPath) throw new HttpError(404, "That chapter review is not available yet.");
+    const raw = await readFile(reportPath, "utf8");
+    const body = reportPath.endsWith(".json")
+      ? `<h1>Chapter ${chapter} review</h1><pre>${escapeHtml(raw)}</pre>`
+      : renderMarkdown(raw);
+    const proseUrl = `/api/run/output/view?kind=chapter&chapter=${chapter}&review=1`;
+    res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Chapter ${chapter} review</title><style>
+      :root{color-scheme:light;--paper:#fffdf8;--ink:#201914;--muted:#7c6f64;--rule:#e8decf;--accent:#8f5838}
+      body{margin:0;background:#eee7dc;color:var(--ink);font-family:Georgia,'Times New Roman',serif}
+      header{max-width:860px;margin:0 auto;padding:24px 22px;color:var(--muted);font:12px ui-sans-serif,system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase}
+      main{max-width:860px;margin:0 auto 60px;padding:48px clamp(24px,6vw,72px);background:var(--paper);border:1px solid var(--rule);box-shadow:0 20px 60px rgba(64,45,26,.16)}
+      h1,h2,h3{font-weight:500;line-height:1.15} h1{font-size:38px;margin:0 0 28px} h2{margin-top:38px;padding-top:22px;border-top:1px solid var(--rule);color:var(--accent)} h3{margin-top:26px;color:var(--accent)}
+      p,li{font-size:17px;line-height:1.72} p{margin:0 0 1em} li{margin:.35em 0} blockquote{margin:22px 0;padding-left:18px;border-left:3px solid var(--accent);font-style:italic;color:#4c3d33}
+      code{padding:1px 4px;background:#f1e9dc;border-radius:3px} pre{white-space:pre-wrap;overflow:auto;padding:14px;background:#f1e9dc;border:1px solid var(--rule);font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}
+      table{border-collapse:collapse;width:100%;margin:16px 0 22px;font:14px/1.5 ui-sans-serif,system-ui,sans-serif} th,td{border:1px solid var(--rule);padding:8px 9px;text-align:left;vertical-align:top} th{background:#f1e9dc}
+      .toolbar{position:fixed;right:18px;top:18px;font:13px ui-sans-serif,system-ui,sans-serif}.toolbar a{display:inline-block;margin-left:6px;padding:8px 12px;border:1px solid #c8b9a7;border-radius:6px;background:#fffdf8;color:#39291e;text-decoration:none;box-shadow:0 1px 2px rgba(64,45,26,.08)}
+      @media print{body{background:white}.toolbar,header{display:none}main{margin:0;max-width:none;border:0;box-shadow:none;padding:0}p,li{font-size:12pt}}
+      </style></head><body><div class="toolbar"><a href="${escapeHtml(proseUrl)}" target="_blank" rel="noopener">Read Chapter ${chapter}</a></div><header>Canon Quill · Chapter ${chapter} review</header><main>${body}</main></body></html>`);
+  }));
+
   app.get("/api/run/output/view", route(async (req, res) => {
     const slug = await requireSlug();
     const kind = req.query.kind === "book" ? "book" : req.query.kind === "chapter" ? "chapter" : null;
     if (!kind) throw new HttpError(400, "Choose a valid output.");
     const chapter = typeof req.query.chapter === "string" ? Number(req.query.chapter) : undefined;
-    const file = await resolveOutput(slug, await loadState(slug), kind, "md", chapter);
+    const state = await loadState(slug);
+    let file;
+    if (kind === "chapter" && req.query.review === "1" && chapter) {
+      const reviewPath = await reviewChapterMarkdownPath(slug, chapter);
+      if (!reviewPath) throw new HttpError(404, "That chapter is not available yet.");
+      file = {
+        kind: "chapter" as const,
+        format: "md" as const,
+        chapter,
+        label: `Chapter ${chapter}`,
+        fileName: path.basename(reviewPath),
+        path: reviewPath
+      };
+    } else {
+      file = await resolveOutput(slug, state, kind, "md", chapter);
+    }
     if (!file) throw new HttpError(404, "That output is not available yet.");
     const markdown = await readFile(file.path, "utf8");
     const pdfUrl = outputDownloadUrl(file, "pdf");
@@ -2596,11 +2845,50 @@ export function createStudioApp() {
       chapter: preparationRun ? null : next?.number ?? null,
       role: preparationRun ? "analysis" : "drafting",
       note: preparationRun ? "PREPARATION_REPAIR: continue preparing the package. Do not draft prose." : undefined,
-      resumeSessionId: state.run.providerSessionId,
-      resumeDelegatedSessions: state.run.delegatedSessions
+      resumeSessionId: state.run.provider === resumeProvider ? state.run.providerSessionId : null,
+      resumeDelegatedSessions: state.run.provider === resumeProvider ? state.run.delegatedSessions : []
     });
 
     res.json({ resumed: true, resumeAt: next?.number ?? null, state: updated, runtime: updated.runtime, runtimeLabel: updated.runtimeLabel, model: updated.model });
+  }));
+
+  app.post("/api/chapters/:number/review", route(async (req, res) => {
+    const slug = await requireSlug();
+    const number = Number(req.params.number);
+    const disposition = req.body?.disposition as ChapterReviewDisposition;
+    if (!Number.isInteger(number) || number < 1) throw new HttpError(400, "Unknown chapter number.");
+    if (!["approved", "changes_requested", "cancelled"].includes(disposition)) throw new HttpError(400, "Unknown review decision.");
+    const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 4000) : "";
+    if (disposition === "changes_requested" && !note) throw new HttpError(400, "Describe the requested changes first.");
+
+    const current = await loadState(slug);
+    if (current.run.status !== "complete" || current.run.chapter !== number) {
+      throw new HttpError(409, "This chapter is not currently waiting at its review gate.");
+    }
+
+    const state = await updateState(slug, (next) => {
+      const now = new Date().toISOString();
+      next.chapterReviews[String(number)] = { chapter: number, disposition, note: note || undefined, updatedAt: now };
+      const existing = next.chapters.find((chapter) => chapter.number === number);
+      if (disposition === "approved") {
+        if (existing) existing.status = "approved";
+        else next.chapters.push({ number, title: `Chapter ${number}`, synopsis: "", status: "approved", issues: [], updatedAt: now });
+      } else if (disposition === "changes_requested") {
+        if (existing) existing.status = "needs_work";
+        next.directions.push({ id: randomUUID(), text: note, scope: "chapter", chapter: number, createdAt: now });
+      }
+    });
+
+    await writeDecisionLog(slug);
+    await appendLog(slug, "audit", {
+      timestamp: new Date().toISOString(),
+      stage: "review",
+      stageName: "Chapter review",
+      agent: "author",
+      event: `chapter_${disposition}`,
+      data: { chapter: number, note: note || undefined }
+    });
+    res.json(withDerived(state));
   }));
 
   app.post("/api/chapters/:number/status", route(async (req, res) => {
@@ -2968,7 +3256,9 @@ function resolveModels(catalog: Awaited<ReturnType<typeof loadCatalog>>, engine:
 }
 
 function requireWritingPhase(state: StudioState): void {
-  if (!state.writingConfirmed || derivePhase(state) !== "writing") {
+  const approvedReview = state.run.chapter !== null
+    && state.chapterReviews?.[String(state.run.chapter)]?.disposition === "approved";
+  if (!state.writingConfirmed || (derivePhase(state) !== "writing" && !approvedReview)) {
     throw new HttpError(409, "The writing phase has not been explicitly confirmed.");
   }
 }

@@ -185,6 +185,13 @@ describe("studio api", () => {
     expect(html).not.toContain("Hide technical details");
     expect(html).toContain("outputCard");
     expect(html).toContain('run.status === "running" ? "" : outputCard()');
+    expect(html).toContain("const runSummary = live || Boolean(haltCard) || completedRun");
+    expect(html).toContain("runSummary ? runPanel(run)");
+    expect(html).toContain("question-badge");
+    expect(html).toContain("function notifyQuestionAlert");
+    expect(html).toContain('source === "chapter_review"');
+    expect(html).toContain('group: "Write"');
+    expect(html).toContain("collapseSetupForWriting");
     expect(html).toContain("chapterGroups.map(fileGroup)");
     expect(html).toContain("finished-alert");
     expect(html).toContain("dismissOutputAlert");
@@ -281,7 +288,7 @@ describe("studio api", () => {
   it("exposes the completed base chapter after the run finishes", async () => {
     const { loadState: load, saveState: save } = await import("../src/studio/state.js");
     const state = await load("test-book");
-    state.run = { ...state.run, status: "complete", chapter: 2, startedAt: new Date().toISOString() };
+    state.run = { ...state.run, status: "complete", chapter: null, startedAt: new Date().toISOString() };
     await save(state);
     await mkdir(workspacePaths("test-book").chapters, { recursive: true });
     await writeFile(path.join(workspacePaths("test-book").chapters, "chapter-02.md"), "# Chapter 2\n\nFinal.", "utf8");
@@ -290,6 +297,47 @@ describe("studio api", () => {
     const output = await call("/api/run/output");
     expect(output.body.files.some((file: any) => file.kind === "chapter" && file.chapter === 2 && file.format === "md")).toBe(true);
     expect(output.body.primary.chapter).toBe(2);
+  });
+
+  it("exposes a chapter review when validation waits for author decisions", async () => {
+    const { loadState: load, saveState: save } = await import("../src/studio/state.js");
+    const state = await load("test-book");
+    state.run = { ...state.run, status: "complete", chapter: 2, startedAt: new Date().toISOString() };
+    state.writingConfirmed = true;
+    await save(state);
+    await mkdir(workspacePaths("test-book").chapters, { recursive: true });
+    await writeFile(path.join(workspacePaths("test-book").chapters, "chapter-02.md"), "# Chapter 2\n\nReviewable prose.", "utf8");
+    await writeFile(path.join(workspacePaths("test-book").chapters, "chapter-02-review.md"), "# Chapter II review\n\n## 3. What is still open\n\n**Choose the ending.**", "utf8");
+
+    const review = await call("/api/run/review");
+    expect(review.status).toBe(200);
+    expect(review.body.review.chapter).toBe(2);
+    expect(review.body.review.preview).toContain("Choose the ending.");
+    expect(review.body.state.questions).toHaveLength(1);
+    expect(review.body.state.questions[0].source).toBe("chapter_review");
+    expect(review.body.state.chapters.find((chapter: any) => chapter.number === 2).status).toBe("validated");
+
+    const prose = await fetch(`${base}${review.body.review.proseUrl}`);
+    expect(prose.status).toBe(200);
+    expect(await prose.text()).toContain("Reviewable prose.");
+    const report = await fetch(`${base}${review.body.review.reportUrl}`);
+    expect(report.status).toBe(200);
+    expect(report.headers.get("content-type")).toContain("text/html");
+    const reportText = await report.text();
+    expect(reportText).toContain("Choose the ending.");
+    expect(reportText).toContain("<h2>3. What is still open</h2>");
+
+    const answered = await call(`/api/questions/${review.body.state.questions[0].id}/answer`, { method: "POST", body: { answer: "Keep the ending." } });
+    expect(answered.body.questions).toHaveLength(1);
+    expect(answered.body.questions[0].answer).toBe("Keep the ending.");
+
+    const available = await call("/api/run/output");
+    expect(available.body.files.some((file: any) => file.kind === "chapter" && file.chapter === 2 && file.format === "md")).toBe(true);
+
+    const approved = await call("/api/chapters/2/review", { method: "POST", body: { disposition: "approved" } });
+    expect(approved.status).toBe(200);
+    expect(approved.body.chapterReviews["2"].disposition).toBe("approved");
+    expect(approved.body.chapters.find((chapter: any) => chapter.number === 2).status).toBe("approved");
   });
 
   it("serves view and downloads for chapters already in the selected draft", async () => {

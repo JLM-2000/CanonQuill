@@ -201,7 +201,11 @@ function emit(kind: RunEvent["kind"], text: string, meta?: EventMeta): void {
   if (progress?.activity === "waiting") setProgress({ ...progress, activity: "working" });
   const priorProgress = progress;
   const explicit = readProgress(stripped);
-  const update = explicit ?? inferProgress(stripped);
+  // Once delegation begins, unscoped child echoes can arrive on the parent
+  // stream. Only the orchestrator owns inferred global progress after that.
+  const update = !meta?.sessionId
+    ? explicit ?? (delegatedSessions.size === 0 ? inferProgress(stripped) : null)
+    : null;
   if (update) setProgress(update, Boolean(explicit));
   if (!meta?.sessionId && /handing over to|delegating to/i.test(stripped)) setAgentStatus("orchestrator", "waiting");
   const clean = humanizeRuntimeText(redactSensitiveText(removeProgressMarker(stripped))).trim();
@@ -293,9 +297,11 @@ function removeProgressMarker(text: string): string {
   return text.replace(/CANON_QUILL_PROGRESS\s+phase=[a-z_]+(?:\s+percent=\d+)?(?:\s+chapter=\d+)?(?:\s+detail=.*)?/ig, "");
 }
 
-function inferProgress(text: string): RunProgress | null {
-  const lower = text.toLowerCase();
-  const chapterMatch = /chapter[\s-]*(\d+)/i.exec(text);
+export function inferProgress(text: string): RunProgress | null {
+  const clean = text.trim();
+  if (clean.length > 180) return null;
+  const lower = clean.toLowerCase();
+  const chapterMatch = /chapter[\s-]*(\d+)/i.exec(clean);
   const chapter = chapterMatch ? Number(chapterMatch[1]) : null;
   let phase: RunProgressPhase | null = null;
   if (/finalization|final (?:book|manuscript)|compil/.test(lower)) phase = "compiling_book";
@@ -307,7 +313,7 @@ function inferProgress(text: string): RunProgress | null {
   else if (/read|search|reference|canon|project/.test(lower)) phase = "gathering_info";
   if (!phase) return null;
   const defaults = PROGRESS_PHASES[phase];
-  return { phase, label: defaults.label, percent: defaults.percent, detail: text.trim().slice(0, 240), chapter, activity: "working" };
+  return { phase, label: defaults.label, percent: defaults.percent, detail: clean, chapter, activity: "working" };
 }
 
 function stripAnsi(value: string): string {
@@ -405,8 +411,8 @@ export function buildPrompt(options: { projectName: string; slug: string; note?:
     "The Studio owns workspaces/<book>/logs/**. Never edit or write anything under logs; it records runtime and phase history itself.",
     "Never write scratch files to /tmp or any path outside this book workspace. Put temporary measurements under workspaces/<book>/artifacts/ if needed, and remove them when finished.",
     "Use every question and author answer as authoritative preparation input.",
-    `Read workspaces/${options.slug}/logs/phase-log.json, audit-log.json, and errors-log.json when they exist;`,
-    "use them as the execution history, including recorded messages from earlier runtime sessions, and stop if they expose an unresolved failure.",
+    `Inspect workspaces/${options.slug}/logs/phase-log.json, audit-log.json, and errors-log.json when they exist;`,
+    "These logs can be large: never Read one whole. Use Grep or bounded Read offset/limit to inspect only the relevant recent or matching entries, and stop if they expose an unresolved failure.",
     options.resumeSessionId
       ? `This run is resuming the provider conversation identified by the saved session. Keep using that conversation while treating the workspace and its recorded artifacts as authoritative. ${options.resumeDelegatedSessions?.length ? `The previous run also had these delegated conversations: ${options.resumeDelegatedSessions.map((session) => `${session.agent} (${session.conversationId ?? session.sessionId}, ${session.status})`).join(", ")}. Continue those conversations when the provider supports it; do not silently restart completed work or create a duplicate delegation.` : "If delegated work was already recorded, inspect its saved artifacts before delegating it again."}`
       : "If no saved provider session is available, this is a new provider conversation. Continue from the recorded workspace, decisions, artifacts, and runtime conversation.",
@@ -729,13 +735,16 @@ function pollClaudeTranscripts(monitor: ClaudeTranscriptMonitor): void {
       try { entry = JSON.parse(line); } catch { continue; }
       const timestamp = Date.parse(String(entry.timestamp ?? ""));
       if (timestamp && timestamp < monitor.startedAt - 2_000) continue;
+      const blocks = Array.isArray(entry.message?.content) ? entry.message.content : [];
+      // The initial sidechain prompt has no attribution and no activity. Do not
+      // turn that bookkeeping line into a permanent idle "Subagent" row.
+      if (typeof entry.attributionAgent !== "string" && !blocks.length) continue;
       const agent = typeof entry.attributionAgent === "string" ? entry.attributionAgent : "Subagent";
       const conversationId = typeof entry.agentId === "string" ? entry.agentId : path.basename(name, ".jsonl");
       const handoff = [...claudeTaskAgents.entries()].find(([, task]) => task.agent === agent)?.[0];
       const sessionId = handoff ?? conversationId;
       delegatedSessions.set(sessionId, delegatedSessions.get(sessionId) ?? { sessionId, conversationId, agent, depth: 1, status: "working", runtime: "claude-code" });
       ensureAgent(sessionId, agent, 1);
-      const blocks = Array.isArray(entry.message?.content) ? entry.message.content : [];
       for (const block of blocks) {
         if (block?.type === "tool_use") emit("step", describeTool(block.name, block.input), { sessionId, agent, depth: 1 });
         if (block?.type === "tool_result" && block.is_error) {
@@ -749,9 +758,13 @@ function pollClaudeTranscripts(monitor: ClaudeTranscriptMonitor): void {
           if (text) emit("note", text, { sessionId, agent, depth: 1 });
         }
       }
-      if (entry.type === "result" || entry.message?.stop_reason) setAgentStatus(sessionId, "done");
+      if (entry.type === "result" || isTerminalTranscriptStop(entry.message?.stop_reason)) setAgentStatus(sessionId, "done");
     }
   }
+}
+
+export function isTerminalTranscriptStop(reason: unknown): boolean {
+  return ["end_turn", "max_tokens", "stop_sequence"].includes(String(reason ?? "").toLowerCase());
 }
 
 async function pollNestedSessions(monitor: NestedMonitor): Promise<void> {

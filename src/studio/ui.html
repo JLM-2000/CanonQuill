@@ -67,6 +67,7 @@
     margin-left: auto; background: var(--bad); color: #fff; font-size: 10px;
     font-weight: 700; padding: 1px 6px; border-radius: 999px;
   }
+  .navitem .badge.question-badge { background: var(--warn); color: #1a1205; }
   .navgroup { color: var(--faint); font-size: 10px; text-transform: uppercase;
     letter-spacing: .08em; padding: 14px 10px 5px; font-weight: 700; }
   .navgroup-toggle { display:flex; justify-content:space-between; align-items:center; width:100%;
@@ -469,8 +470,26 @@ let runAgents = [];
 let displayedRunPercent = null;
 let runPercentAnimation = null;
 let runOutput = null;
+let runReview = null;
+let runTraceOpen = false;
 let dismissedOutputAlerts = new Set();
 let sourceAnalysisStarted = false;
+
+function runTraceStorageKey() {
+  return S?.slug ? `canon-quill-run-trace:${S.slug}` : null;
+}
+
+function readRunTracePreference() {
+  const key = runTraceStorageKey();
+  if (!key) return false;
+  try { return localStorage.getItem(key) === "open"; } catch { return false; }
+}
+
+function saveRunTracePreference() {
+  const key = runTraceStorageKey();
+  if (!key) return;
+  try { localStorage.setItem(key, runTraceOpen ? "open" : "closed"); } catch { /* storage is optional */ }
+}
 
 // Filled from /api/state so there is only ever one definition of these.
 let KINDS = {};
@@ -490,8 +509,8 @@ const PHASES = [
   { id: "draft",       label: "Existing draft", group: "Prepare" },
   { id: "style",       label: "Style corpus",   group: "Prepare" },
   { id: "intake_analysis", label: "Project analysis", group: "Prepare" },
-  { id: "questions",   label: "Questions",      group: "Prepare" },
   { id: "preparation", label: "Preparation",   group: "Prepare" },
+  { id: "questions",   label: "Questions",      group: "Write" },
   { id: "chapters",    label: "Chapters",       group: "Write" }
 ];
 
@@ -780,6 +799,7 @@ async function reload(attempt = 0) {
   try {
     const r = await api("/api/state");
     S = r.state; PROJECTS = r.projects || [];
+    runTraceOpen = readRunTracePreference();
     questionSnapshot = null;
     startSelection = S && !S.projectStart ? readStartDraft().projectStart || null : null;
     KINDS = r.kinds || KINDS; KIND_COUNTS = r.kindCounts || KIND_COUNTS;
@@ -792,6 +812,7 @@ async function reload(attempt = 0) {
       target = S.drive.targetFolderId
         ? { id: S.drive.targetFolderId, name: S.drive.targetFolderName || S.drive.targetFolderId }
         : null;
+      collapseSetupForWriting();
     } else {
       picked.clear();
       target = null;
@@ -841,7 +862,7 @@ function verb(n, one, many) { return n === 1 ? one : many; }
 // --- nav -------------------------------------------------------------------
 function renderNav() {
   const nav = document.getElementById("nav");
-  const blocking = (S?.questions || []).filter((q) => q.blocking && q.answer === undefined).length;
+  const unanswered = (S?.questions || []).filter((q) => q.answer === undefined).length;
 
   let html = `<div class="navgroup">Book</div>
     ${PROJECTS.length ? `<select onchange="switchProject(this.value)"
@@ -867,13 +888,31 @@ function renderNav() {
       html += `<button class="navitem ${route === p.id ? "active" : ""} ${done ? "done" : ""} ${cur ? "current" : ""} ${locked ? "locked" : ""}"
         onclick="go('${p.id}')" ${locked ? 'title="Finish the earlier steps first"' : ""}>
         <span class="dot"></span>${p.label}${
-        p.id === "questions" && blocking ? `<span class="badge">${blocking}</span>` : ""}${
+        p.id === "questions" && unanswered ? `<span class="badge question-badge">${unanswered}</span>` : ""}${
         locked ? `<svg class="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
           <rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>` : ""}</button>`;
     }
   }
   nav.innerHTML = html;
   renderVersion();
+  notifyQuestionAlert();
+}
+
+function notifyQuestionAlert() {
+  if (!S) return;
+  const open = (S.questions || []).filter((question) => question.answer === undefined);
+  if (!open.length) return;
+  const key = `canon-quill-question-alert:${S.slug}`;
+  let seen = [];
+  try { seen = JSON.parse(localStorage.getItem(key) || "[]"); } catch { /* local storage is optional */ }
+  const fresh = open.filter((question) => !seen.includes(question.id));
+  if (!fresh.length) return;
+  try { localStorage.setItem(key, JSON.stringify([...new Set([...seen, ...open.map((question) => question.id)])])); }
+  catch { /* local storage is optional */ }
+  const review = fresh.filter((question) => question.source === "chapter_review");
+  toast(review.length
+    ? `You have ${review.length} chapter review question${review.length === 1 ? "" : "s"} waiting in Questions.`
+    : `You have ${fresh.length} question${fresh.length === 1 ? "" : "s"} waiting in Questions.`, "warn");
 }
 
 function isDone(id) {
@@ -898,6 +937,7 @@ function isDone(id) {
     // Closing the preparation gate finishes this step, whether it took
     // questions or none. An untouched step is not green.
     case "questions": return !!S.writingConfirmed
+      && !(S.questions || []).some((q) => q.source === "chapter_review" && q.answer === undefined)
       || (!!S.conversationStartedAt && !(S.questions || []).some((q) => q.answer === undefined));
     case "preparation": return !!S.preparationReviewed;
     case "chapters":  return S.chapters.length > 0 && S.chapters.every((c) => c.status === "approved");
@@ -936,6 +976,13 @@ function furthestReached() {
 }
 
 function isLocked(id) {
+  // Provider settings remain reachable after the writing gate so a plan or
+  // provider limit cannot trap the author on an exhausted runtime.
+  if (id === "engine") return false;
+  // Existing chapter work remains readable after a provider switch or halt,
+  // even if the editable workflow gate was reopened by that switch.
+  if (id === "chapters" && (S?.chapters?.length || S?.run?.chapter)) return false;
+  if (id === "chapters" && S?.writingConfirmed && (S.questions || []).some((q) => q.source === "chapter_review")) return false;
   if (id === "analyze" && (route === "analyze" || indexing)) return false;
   const i = phaseOrder().indexOf(id);
   return i > furthestReached();
@@ -956,7 +1003,7 @@ function go(r) {
   if (r === "analyze") loadCheck();
   if (r === "intake") loadSuggestions();
   if (r === "style" && S.styleCorpus.built) loadFingerprint();
-  if (r === "questions") { loadQuestions(); startQuestionPolling(); }
+  if (r === "questions") { loadQuestions(); loadRunReview(); startQuestionPolling(); }
   else stopQuestionPolling();
   if (r === "preparation") enterPreparation();
   if (r === "chapters") enterChapters(); else if (r !== "preparation") stopChapterPolling();
@@ -970,6 +1017,19 @@ function toggleNavGroup(group) {
 
 function saveCollapsedGroups() {
   try { localStorage.setItem("canon-quill-nav-groups", JSON.stringify(collapsedGroups)); } catch { /* storage is optional */ }
+}
+
+function collapseSetupForWriting() {
+  if (!S?.writingConfirmed) return;
+  const marker = `canon-quill-writing-nav:${S.slug}`;
+  try {
+    if (localStorage.getItem(marker) === "1") return;
+    collapsedGroups["Set up"] = true;
+    collapsedGroups.Prepare = true;
+    collapsedGroups.Write = false;
+    saveCollapsedGroups();
+    localStorage.setItem(marker, "1");
+  } catch { /* local storage is optional */ }
 }
 
 function readCollapsedGroups() {
@@ -1011,7 +1071,7 @@ function render() {
 }
 
 function applyPreparationLock(view) {
-  const locked = Boolean(S?.writingConfirmed) && route !== "chapters";
+  const locked = Boolean(S?.writingConfirmed) && !["engine", "chapters", "questions"].includes(route);
   view.classList.toggle("readonly", locked);
   if (!locked) return;
 
@@ -2664,15 +2724,23 @@ function paintFingerprint(el) {
 function viewQuestions() {
   const qs = S.questions || [];
   const conversation = S.conversation || [];
-  const open = qs.filter((q) => q.answer === undefined);
-  const done = qs.filter((q) => q.answer !== undefined);
-  const started = Boolean(S.conversationStartedAt || qs.length || conversation.length);
-  const readyToStart = started && !open.length;
+  const reviewQuestions = qs.filter((q) => q.source === "chapter_review");
+  const preparationQuestions = qs.filter((q) => q.source !== "chapter_review");
+  const reviewOpen = reviewQuestions.filter((q) => q.answer === undefined);
+  const preparationOpen = preparationQuestions.filter((q) => q.answer === undefined);
+  const reviewDone = reviewQuestions.filter((q) => q.answer !== undefined);
+  const preparationDone = preparationQuestions.filter((q) => q.answer !== undefined);
+  const started = Boolean(S.conversationStartedAt || preparationQuestions.length || conversation.length);
+  const readyToStart = started && !preparationOpen.length && !reviewQuestions.length;
   const plan = S.projectAnalysis?.questionPlan || [];
   const pending = plan.filter((p) => !(S.intake || {})[p.key] && !qs.some((q) => q.key === p.key));
   const card = (q) => `<div class="card q ${q.answer !== undefined ? "answered" : ""}">
-    <div class="meta">${esc(q.askedBy)} · ${esc(q.phase)}${q.blocking ? ' · <span style="color:var(--bad)">blocking</span>' : ""}</div>
+    <div class="meta">${q.source === "chapter_review" ? `Chapter ${q.chapter} review · ${esc(q.askedBy)}` : `${esc(q.askedBy)} · ${esc(q.phase)}`}${q.blocking ? ' · <span style="color:var(--bad)">blocking</span>' : ""}</div>
     <div class="text">${esc(q.question)}</div>
+    ${q.source === "chapter_review" && runReview?.review?.chapter === q.chapter ? `<div class="row" style="margin:10px 0 16px">
+      <a class="btn ghost sm" href="${esc(runReview.review.proseUrl)}" target="_blank" rel="noopener">Read Chapter ${q.chapter}</a>
+      <a class="btn ghost sm" href="${esc(runReview.review.reportUrl)}" target="_blank" rel="noopener">Read review report</a>
+    </div>` : ""}
     ${q.rationale ? `<div class="why">${esc(q.rationale)}</div>` : ""}
     ${q.answer !== undefined
       ? `<div class="answer-box"><b>Answered:</b> ${esc(q.answer)}</div>`
@@ -2686,8 +2754,17 @@ function viewQuestions() {
 
   return `
   <h1>Questions</h1>
-  <p class="sub">The intake agent has already read the project analysis. It asks one evidence-backed question at a time only when the selected material cannot safely decide something for you. Blocking questions hold the pipeline.</p>
-  ${!started && !pending.length ? `<div class="card" style="border-color:var(--accent)">
+  <p class="sub">Preparation questions resolve decisions before writing. Chapter review questions appear here after a chapter run and use the same answer cards, so you can move between the chapter and its review without reopening preparation.</p>
+  ${reviewOpen.length ? `<h2>Chapter review</h2>${reviewOpen.map(card).join("")}` : ""}
+  ${preparationOpen.length ? `<h2>Waiting on you (${preparationOpen.length})</h2>${preparationOpen.map(card).join("")}` : ""}
+  ${reviewDone.length ? `<h2>Answered chapter review (${reviewDone.length})</h2>${reviewDone.map(card).join("")}` : ""}
+  ${preparationDone.length ? `<h2>Answered (${preparationDone.length})</h2>${preparationDone.map(card).join("")}` : ""}
+  ${reviewQuestions.length && !reviewOpen.length ? `<div class="card" style="margin-top:18px;border-color:var(--accent)">
+     <b>Chapter review decisions recorded</b>
+     <p class="sub" style="margin:6px 0 12px">Return to Chapters to rerun the review. The drafting agent will read these answers before it writes again.</p>
+     <button onclick="go('chapters')">Return to Chapters</button>
+   </div>` : ""}
+  ${!started && !pending.length && !reviewQuestions.length ? `<div class="card" style="border-color:var(--accent)">
     <b>No questions</b>
     <p class="sub" style="margin:6px 0 12px">${plan.length
       ? "Every gap the analysis found is already decided, so there is nothing for the intake agent to ask."
@@ -2702,15 +2779,14 @@ function viewQuestions() {
     <b>Ready to begin intake</b>
     <p class="sub" style="margin:6px 0 12px">${plural(pending.length, "question")} ${verb(pending.length, "is", "are")} prepared from the analysis. They come one at a time, and the next will not appear until you answer it.</p>
     <button onclick="beginIntake(this)">Begin intake</button>
-  </div>` : `${open.length ? `<h2>Waiting on you (${open.length})</h2>${open.map(card).join("")}` : ""}
-     ${done.length ? `<h2>Answered (${done.length})</h2>${done.map(card).join("")}` : ""}
-     ${readyToStart ? `<div class="card" style="margin-top:18px;border-color:var(--accent)">
-       <b>Preparation questions complete</b>
-       <p class="sub" style="margin:6px 0 12px">Review the decisions above. Continuing closes preparation and takes
-       you to the chapter board, where you start the writing when you are ready. The earlier screens stay
-       readable but stop being editable, because they become the contract the writing is held to.</p>
-       <button onclick="continueToChapters(this)">Continue</button>
-     </div>` : ""}`}
+  </div>` : ""}
+  ${readyToStart ? `<div class="card" style="margin-top:18px;border-color:var(--accent)">
+        <b>Preparation questions complete</b>
+        <p class="sub" style="margin:6px 0 12px">Review the decisions above. Continuing closes preparation and takes
+        you to the chapter board, where you start the writing when you are ready. The earlier screens stay
+        readable but stop being editable, because they become the contract the writing is held to.</p>
+        <button onclick="continueToChapters(this)">Continue</button>
+       </div>` : ""}
   `;
 }
 
@@ -2787,6 +2863,7 @@ function enterChapters() {
   loadDrive();
   loadPreparationStatus();
   loadRunOutput();
+  loadRunReview();
   if (S?.run?.status === "running") startRunPolling();
   else if (["halted", "complete"].includes(S?.run?.status)) pollRun();
 }
@@ -2830,14 +2907,18 @@ function stopChapterPolling() {
 async function answer(id, text) {
   if (!text || !String(text).trim()) return;
   try { S = await api(`/api/questions/${id}/answer`, { method: "POST", body: { answer: String(text) } });
-    if (S.writingConfirmed) {
+    const openReview = (S.questions || []).some((question) => question.source === "chapter_review" && question.answer === undefined);
+    if (S.writingConfirmed && !openReview) {
       stopQuestionPolling();
       route = "chapters";
-      toast("Intake complete. Moving to chapters.");
+      toast(S.questions?.some((question) => question.source === "chapter_review")
+        ? "Chapter review decisions recorded. Returning to Chapters."
+        : "Intake complete. Moving to Chapters.");
     } else {
-      toast("Answer recorded.");
+      toast(openReview ? "Answer recorded. The remaining review questions stay here." : "Answer recorded.");
     }
-    render(); }
+    render();
+    if (route === "chapters") enterChapters(); }
   catch (e) { toast(e.message, "error"); }
 }
 
@@ -2855,6 +2936,7 @@ async function continueToChapters(btn) {
       stopQuestionPolling();
       collapsedGroups["Set up"] = true;
       collapsedGroups.Prepare = true;
+      collapsedGroups.Write = false;
       saveCollapsedGroups();
       route = "chapters";
     }
@@ -3102,7 +3184,6 @@ async function startWriting(btn) {
   try {
     const r = await api("/api/run/start", { method: "POST", body: { note } });
     S = r;
-    closeModal();
     runEvents = [];
     runAgents = [];
     selectedRunAgent = "orchestrator";
@@ -3176,6 +3257,7 @@ async function pollRun() {
     if (!snapshot.active) {
        stopRunPolling();
        await loadRunOutput();
+        await loadRunReview();
        await reload();
        await loadPreparationStatus();
     }
@@ -3192,14 +3274,28 @@ function renderRunLog() {
 
 function runAgentGroups() {
   const groups = new Map();
+  const delegatedEvents = runEvents.filter((event) => event.sessionId);
+  const isMirroredDelegatedEvent = (event) => {
+    if (event.sessionId) return false;
+    const timestamp = Date.parse(event.at);
+    return delegatedEvents.some((delegated) => delegated.text === event.text
+      && delegated.kind === event.kind
+      && Math.abs(Date.parse(delegated.at) - timestamp) < 5_000);
+  };
   for (const agent of runAgents) {
     groups.set(agent.key, { key: agent.key, agent: agent.agent, depth: agent.depth, status: agent.status, events: [] });
   }
   for (const event of runEvents) {
+    if (isMirroredDelegatedEvent(event)) continue;
     const key = event.sessionId || "orchestrator";
     if (!groups.has(key)) groups.set(key, { key, agent: event.agent || "Orchestrator", depth: event.depth || 0, status: undefined, events: [] });
     if (event.agent && groups.get(key).agent === "Subagent") groups.get(key).agent = event.agent;
     groups.get(key).events.push(event);
+  }
+  // A Claude sidechain starts with an unattributed prompt before its first
+  // activity event. It is not useful to show that bookkeeping row as active.
+  for (const [key, group] of groups) {
+    if (key !== "orchestrator" && group.agent === "Subagent" && group.events.length === 0) groups.delete(key);
   }
   if (!groups.size) groups.set("orchestrator", { key: "orchestrator", agent: "Orchestrator", depth: 0, status: "working", events: [] });
   if (!groups.has(selectedRunAgent)) selectedRunAgent = groups.keys().next().value;
@@ -3210,6 +3306,9 @@ function runAgentStatus(group) {
   if (S?.run?.status !== "running") return "done";
   const last = group.events.at(-1);
   if (last && /(?:finished|completed|done|stopped|failed|error)/i.test(last.text || "")) return "done";
+  // A stale snapshot can say done after an intermediate tool_use. Recent
+  // nonterminal activity is stronger evidence that the delegated agent works.
+  if (last && group.status === "done" && Date.now() - Date.parse(last.at) < 5 * 60_000) return "working";
   if (group.status) return group.status;
   if (group.key === "orchestrator") return runProgress?.activity === "waiting" ? "waiting" : "working";
   if (!last) return "waiting";
@@ -3357,6 +3456,20 @@ async function loadRunOutput() {
   } catch { /* output is optional until a chapter or final manuscript exists */ }
 }
 
+async function loadRunReview() {
+  try {
+    const before = (S?.questions || []).filter((question) => question.source === "chapter_review" && question.answer === undefined).length;
+    runReview = await api("/api/run/review");
+    if (runReview?.state) S = runReview.state;
+    else if (runReview?.questions && S) S.questions = runReview.questions;
+    const after = (S?.questions || []).filter((question) => question.source === "chapter_review" && question.answer === undefined).length;
+    if (after > before && runReview?.review) {
+      toast(`Chapter ${runReview.review.chapter} needs your review. ${after} question${after === 1 ? "" : "s"} waiting in Questions.`, "warn");
+    }
+    if (route === "chapters") render();
+  } catch { runReview = null; }
+}
+
 function progressForRun(run) {
   if (run.role === "analysis" && run.status === "complete") return {
     phase: "finishing", label: "Preparation complete", percent: 100,
@@ -3449,8 +3562,26 @@ function runActivityStatus(run, progress) {
   return { className: "working", label: "Run active" };
 }
 
+function runFinishedAt(run) {
+  return run.finishedAt || run.haltedAt || null;
+}
+
+function runTraceMeta(run) {
+  const label = run.status === "complete" ? "Writing complete" : "The last run";
+  return `<div class="row" style="gap:6px"><b>${label}</b>${RUNTIME?.label ? `<span class="pill">${esc(RUNTIME.label)}</span>` : ""}${RUNTIME?.model ? `<span class="pill">${esc(RUNTIME.model)}</span>` : ""}</div>`;
+}
+
+function runTraceToggle(run) {
+  const finishedAt = runFinishedAt(run);
+  const time = finishedAt && Number.isFinite(Date.parse(finishedAt))
+    ? new Date(finishedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })
+    : "";
+  return `<div class="card" style="margin-top:12px"><div class="row spread"><div>${runTraceMeta(run)}</div><div class="row" style="gap:6px">${time ? `<span class="pill" title="${esc(new Date(finishedAt).toLocaleString())}">${esc(time)}</span>` : ""}<button class="ghost sm" onclick="toggleRunTrace()">View last run trace</button></div></div></div>`;
+}
+
 function runPanel(run) {
   const running = run.status === "running";
+  const showTrace = running || runTraceOpen;
   const preparing = running && run.role === "analysis";
   const elapsed = run.startedAt ? Math.floor((Date.now() - Date.parse(run.startedAt)) / 1000) : 0;
   const progress = progressForRun(run);
@@ -3462,6 +3593,17 @@ function runPanel(run) {
     : progress.detail;
   const runtimeInfo = preparing ? (PREP_RUNTIME || RUNTIME) : RUNTIME;
   const activity = runActivityStatus(run, progress);
+  const finishedAt = runFinishedAt(run);
+  const finishedTime = finishedAt && Number.isFinite(Date.parse(finishedAt))
+    ? new Date(finishedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })
+    : "";
+  if (!running) return `<div class="card">
+    <div class="spread" style="margin-bottom:8px">
+      ${runTraceMeta(run)}
+      <div class="row" style="gap:6px">${finishedTime ? `<span class="pill" title="${esc(new Date(finishedAt).toLocaleString())}">${esc(finishedTime)}</span>` : ""}<button class="ghost sm" onclick="toggleRunTrace()">Hide last run trace</button></div>
+    </div>
+    <div id="runlog" class="runlog" onscroll="rememberRunConsolePosition(this)">${runLogHtml()}</div>
+  </div>`;
   return `<div class="card" ${running ? 'style="border-color:var(--accent)"' : ""}>
     <div class="row spread" style="margin-bottom:10px">
       <div class="row">
@@ -3470,7 +3612,7 @@ function runPanel(run) {
         ${runtimeInfo?.label ? `<span class="pill">${esc(runtimeInfo.label)}</span>` : ""}
          ${runtimeInfo?.model ? `<span class="pill">${esc(runtimeInfo.model)}</span>` : ""}
        </div>
-        ${running ? `<div class="row" style="gap:6px"><span id="run-status-dot" class="run-status-dot ${activity.className}" title="${activity.label}" aria-label="${activity.label}"></span><span id="run-elapsed" class="pill" aria-label="Elapsed time">${formatElapsed(elapsed)}</span><button class="ghost sm" onclick="stopWriting(this)">Stop</button></div>` : `<button class="ghost sm" onclick="loadRunHistory()">View last run trace</button>`}
+         ${running ? `<div class="row" style="gap:6px"><span id="run-status-dot" class="run-status-dot ${activity.className}" title="${activity.label}" aria-label="${activity.label}"></span><span id="run-elapsed" class="pill" aria-label="Elapsed time">${formatElapsed(elapsed)}</span><button class="ghost sm" onclick="stopWriting(this)">Stop</button></div>` : `<div class="row" style="gap:6px">${finishedTime ? `<span class="pill" title="${esc(new Date(finishedAt).toLocaleString())}">${esc(finishedTime)}</span>` : ""}<button class="ghost sm" onclick="toggleRunTrace()">${runTraceOpen ? "Hide last run trace" : "View last run trace"}</button></div>`}
     </div>
     <div class="run-progress" aria-live="polite">
        <div class="run-progress-head"><b id="run-progress-label">${esc(phaseLabel)}</b><span id="run-progress-percent">${Math.round(renderedPercent)}%</span></div>
@@ -3480,9 +3622,16 @@ function runPanel(run) {
         ${preparing ? preparationDocumentsCard() : ""}
         ${preparing ? '<div class="hint" style="margin-top:8px">Preparation usually takes around 15 minutes to get everything ready.</div>' : ""}
       </div>
-      <div id="runlog" class="runlog" onscroll="rememberRunConsolePosition(this)">${runLogHtml()}</div>
+     ${showTrace ? `<div id="runlog" class="runlog" onscroll="rememberRunConsolePosition(this)">${runLogHtml()}</div>` : ""}
     ${running ? '<div class="hint" style="margin-top:8px">Leave this open or close it: the runtime keeps going either way, and the board updates as chapters land.</div>' : ""}
   </div>`;
+}
+
+function toggleRunTrace() {
+  runTraceOpen = !runTraceOpen;
+  saveRunTracePreference();
+  render();
+  if (runTraceOpen) loadRunHistory();
 }
 
 async function loadRunHistory() {
@@ -3815,6 +3964,8 @@ async function continuePreparationReview(btn) {
     S = await api("/api/writing/confirm", { method: "POST" });
     collapsedGroups["Set up"] = true;
     collapsedGroups.Prepare = true;
+    collapsedGroups.Write = false;
+    saveCollapsedGroups();
     route = "chapters";
     render();
     startChapterPolling();
@@ -3876,11 +4027,21 @@ function viewChapters() {
   })() : "";
 
   const live = run.status === "running";
+  const completedRun = run.status === "complete";
   // A halted run offers Resume, which is the same act as starting.
   const packageReviewed = Boolean(PREPARATION?.ready && S.preparationReviewed);
   const preparationReadyForReview = run.status !== "running" && Boolean(PREPARATION?.ready && !S.preparationReviewed);
   const nextChapter = cs.find((chapter) => chapter.status !== "approved")?.number ?? null;
-  const writingCard = preparationReadyForReview ? preparationReviewCard() : live ? runPanel(run) : haltCard ? runPanel(run) : packageReviewed ? startCard(cs.length > 0, mode, nextChapter) : preparationCard();
+  // A successful run is a result, not another invitation to start the same work.
+  const hasRunResult = ["halted", "complete"].includes(run.status);
+  const writingCard = preparationReadyForReview
+    ? preparationReviewCard()
+    : live || runTraceOpen
+      ? runPanel(run)
+      : hasRunResult
+        ? ""
+        : packageReviewed ? startCard(cs.length > 0, mode, nextChapter) : preparationCard();
+  const traceToggle = !live && !runTraceOpen && hasRunResult ? runTraceToggle(run) : "";
   // A file can appear before the orchestrator has finished its writing and
   // editing passes. Keep it out of the author-facing output until the run ends.
   const finishedOutput = run.status === "running" ? "" : outputCard();
@@ -3891,6 +4052,7 @@ function viewChapters() {
       ${haltCard || live ? "" : '<p class="sub">The package is built before a chapter plan is opened. Review it below when it is ready.</p>'}
       ${packageReviewed ? directionsCard(pending, dirs) : ""}
       ${writingCard}
+      ${traceToggle}
       ${finishedOutput}`;
     return `${haltCard}
       ${packageReviewed ? directionsCard(pending, dirs) : ""}
@@ -3909,8 +4071,9 @@ function viewChapters() {
     <button onclick="continueToChapters(this)">Confirm the plan</button>
   </div>`}
 
-  ${writingCard}
-  ${finishedOutput}
+    ${writingCard}
+    ${traceToggle}
+    ${finishedOutput}
 
   ${chapterChat ? chapterChatCard(chapterChat) : ""}
   `;
@@ -4153,7 +4316,7 @@ async function setStatus(number, status) {
   loadVersion(true);
   setInterval(() => loadVersion(true), 10 * 60 * 1000);
   if (S) {
-     const persistedRoute = { preparation: S.writingConfirmed ? "chapters" : S.conversationStartedAt ? "preparation" : "style", intake_analysis: "intake_analysis", preflight: "questions", writing: "chapters",
+     const persistedRoute = { preparation: S.writingConfirmed ? "chapters" : S.conversationStartedAt ? "preparation" : "style", intake_analysis: "intake_analysis", preflight: S.chapters?.length ? "chapters" : "questions", writing: "chapters",
       review: "chapters", export: "chapters", complete: "chapters" }[S.phase] || S.phase;
     route = PHASES.some((p) => p.id === persistedRoute) ? persistedRoute : "connect";
     render();
@@ -4161,7 +4324,7 @@ async function setStatus(number, status) {
     if (route === "engine") loadEngine();
     if (route === "connect") loadDrive();
     if (route === "style" && S.styleCorpus.built) loadFingerprint();
-     if (route === "questions") { loadQuestions(); startQuestionPolling(); }
+      if (route === "questions") { loadQuestions(); loadRunReview(); startQuestionPolling(); }
      if (route === "preparation") enterPreparation();
      if (route === "chapters") enterChapters();
   }
