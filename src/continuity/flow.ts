@@ -213,7 +213,7 @@ export function validateFlow(
     if (!known) continue;
     const gained = state.knows.filter((fact) => !known.knows.includes(fact));
     for (const fact of gained) {
-      if (mentions(draft, fact)) continue;
+      if (mentionsFact(draft, fact)) continue;
       issues.push({
         kind: "knowledge-violation",
         severity: "major",
@@ -297,6 +297,28 @@ function openingWindow(draft: string): string {
 function mentions(text: string, phrase: string): boolean {
   if (!phrase.trim()) return false;
   return normalise(text).includes(normalise(phrase));
+}
+
+function mentionsFact(text: string, phrase: string): boolean {
+  if (!phrase.trim()) return false;
+  const needle = normalise(phrase);
+  if (normalise(text).includes(needle)) return true;
+  // A handoff fact is often paraphrased by the prose instead of repeated
+  // verbatim. Require a modest share of its distinctive words so a real
+  // omitted fact still fails while a scene that enacts it does not.
+  const stop = new Set([
+    "that", "this", "with", "have", "from", "they", "them", "their", "there",
+    "about", "would", "could", "should", "where", "which", "while", "when",
+    "what", "been", "were", "were", "into", "over", "under", "just", "like",
+    "also", "only", "even", "still", "very", "much", "many", "some", "more",
+    "most", "other", "another", "these", "those", "then", "than", "your",
+    "yours", "ours", "his", "her", "hers", "its", "who", "whom", "whose"
+  ]);
+  const keyTerms = words(phrase).filter((word) => word.length >= 4 && !stop.has(word));
+  if (keyTerms.length === 0) return false;
+  const draftWords = new Set(words(text));
+  const hits = keyTerms.filter((term) => draftWords.has(term)).length;
+  return hits / keyTerms.length >= 0.3;
 }
 
 /** Does the chapter engage a question, judged by its distinctive content words? */

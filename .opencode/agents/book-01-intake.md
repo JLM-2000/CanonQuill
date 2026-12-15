@@ -5,8 +5,8 @@ color: info
 steps: 35
 permission:
   edit:
-    "workspaces/**": allow
     "*": ask
+    "workspaces/**": allow
   bash: deny
   question: allow
   task: deny

@@ -5,8 +5,8 @@ color: success
 steps: 30
 permission:
   edit:
-    "workspaces/**": allow
     "*": ask
+    "workspaces/**": allow
   bash: deny
   canon_drive_write_text_file: ask
   canon_drive_upsert_text_file: ask

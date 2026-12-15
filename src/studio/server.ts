@@ -25,7 +25,7 @@ import { analyseManuscript, renderContinuationBrief } from "../analysis/manuscri
 import { detectNarration, narrationOptions, povLabel, povOptions, tenseLabel, tenseOptions } from "../style/narration.js";
 import { analyseWriting, type WritingProfile } from "../style/profile.js";
 import { buildCorpus, type CorpusDocument, type StyleCorpus, type BeatType } from "../style/corpus.js";
-import { scoreAgainstFingerprint } from "../style/score.js";
+import { renderStyleReport, scoreAgainstFingerprint } from "../style/score.js";
 import { computeMetrics, type StyleMetrics } from "../style/metrics.js";
 import { renderExemplarPrompt, retrieveExemplars } from "../style/retrieve.js";
 import { buildOpeningBrief, validateFlow } from "../continuity/flow.js";
@@ -180,14 +180,27 @@ export function createStudioApp() {
   }
 
   async function refreshExistingManuscript(slug: string, driveId: string) {
-    const meta = await drive.getMetadata(driveId);
-    if (meta.mimeType === "application/vnd.google-apps.folder") {
-      throw new HttpError(400, "That is a folder. Pick the document the book is written in.");
-    }
-
-    const text = await drive.readFileText(driveId);
-    const analysis = analyseManuscript(text);
     const prior = await loadState(slug);
+    const localSource = driveId.startsWith("local-")
+      ? prior.sources.find((source) => source.driveId === driveId)
+      : undefined;
+    let meta: { id: string; name: string; mimeType: string };
+    let text: string;
+    if (driveId.startsWith("local-")) {
+      if (!localSource) throw new HttpError(404, "That uploaded draft is not in this project's sources.");
+      const cached = await readCached(slug, driveId);
+      if (cached === undefined) throw new HttpError(404, "The selected draft text is not cached.");
+      meta = { id: driveId, name: localSource.name, mimeType: localSource.mimeType };
+      text = cached;
+    } else {
+      const remote = await drive.getMetadata(driveId);
+      if (remote.mimeType === "application/vnd.google-apps.folder") {
+        throw new HttpError(400, "That is a folder. Pick the document the book is written in.");
+      }
+      meta = remote;
+      text = await drive.readFileText(driveId);
+    }
+    const analysis = analyseManuscript(text);
     const sameDraft = prior.manuscript?.driveId === driveId;
     const notes = sameDraft ? prior.manuscript?.notes ?? "" : "";
     const paths = workspacePaths(slug);
@@ -332,6 +345,149 @@ export function createStudioApp() {
     );
   }
 
+  const exemplarBeats: Array<{ beat: BeatType; label: string }> = [
+    { beat: "dialogue", label: "Dialogue and banter" },
+    { beat: "interiority", label: "Interiority and thought" },
+    { beat: "description", label: "Description and atmosphere" },
+    { beat: "action", label: "Action and physical business" },
+    { beat: "transition", label: "Transitions and summary" }
+  ];
+
+  /**
+   * Write a deterministic reference pack before a runtime starts. Agents have
+   * no shell access, so they cannot call the exemplar endpoint themselves; the
+   * measured fingerprint alone describes rhythm but not register, humor or
+   * warmth, and drafting from numbers only is what made prose read generic.
+   */
+  async function writeStyleExemplarPack(slug: string, state: StudioState): Promise<void> {
+    const corpus = await readCorpus(slug);
+    if (!corpus || corpus.passages.length === 0) return;
+    const paths = workspacePaths(slug);
+    const hasAuthorGuide = existsSync(path.join(paths.artifacts, "author-style-guide.md"));
+
+    const characters = new Set<string>();
+    for (const handoff of state.ledger?.handoffs ?? []) {
+      for (const character of handoff.characters) characters.add(character.name);
+    }
+    if (characters.size === 0) {
+      const counts = new Map<string, number>();
+      for (const passage of corpus.passages) {
+        for (const speaker of passage.speakers) counts.set(speaker, (counts.get(speaker) ?? 0) + 1);
+      }
+      [...counts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .forEach(([name]) => characters.add(name));
+    }
+    const names = [...characters].slice(0, 8);
+
+    const lines: string[] = [
+      "# Style exemplar pack",
+      "",
+      `Real passages from the author's own prose, selected by beat for ${state.projectName}.`,
+      "",
+      "Read the matching beat section before writing that kind of scene, and read at least one reference scene of the same type side by side with your draft before calling the voice done.",
+      "Match the distribution of this prose: plain and earnest dialogue, wandering banter, warm dialogue tags, flustered walk-backs, specific physical detail, emotion shown through behavior rather than summary.",
+      "Never copy the events, names, images or phrasing from these passages.",
+      "Hard rules: no emoji anywhere; text messages use full sentences with punctuation and CAPS for emphasis; no wit-duel compression where every line is a polished comeback; no vague filler paragraphs; every paragraph changes something.",
+      "",
+      ...(hasAuthorGuide ? ["## Author style guide", "", `Read workspaces/${slug}/artifacts/author-style-guide.md in full before drafting. It records the author's book-specific voice, protected habits, hard rules and continuity checks. The guide is binding alongside these exemplars.`, ""] : []),
+      ...(corpus.notes?.trim() ? ["## Author notes on this voice", "", corpus.notes.trim(), ""] : []),
+      ...(names.length ? [`Main characters detected in the corpus and continuity state: ${names.join(", ")}.`, ""] : [])
+    ];
+
+    const section = (title: string, exemplars: ReturnType<typeof retrieveExemplars>) => {
+      if (!exemplars.length) return;
+      lines.push(`## ${title}`, "");
+      for (const entry of exemplars) {
+        lines.push(
+          `### ${entry.passage.source} (${entry.passage.beat}, ${entry.passage.wordCount} words; ${entry.reasons.join("; ") || "beat match"})`,
+          "",
+          entry.passage.text.trim(),
+          "",
+          "---",
+          ""
+        );
+      }
+    };
+
+    for (const { beat, label } of exemplarBeats) {
+      let exemplars = retrieveExemplars(corpus, { beat, characters: names }, { limit: 3, maxWords: 900 });
+      if (exemplars.length === 0) exemplars = retrieveExemplars(corpus, { beat }, { limit: 3, maxWords: 900 });
+      section(`${label} exemplars`, exemplars);
+    }
+
+    if (names.length > 0) {
+      lines.push("# Dialogue voice samples by character", "");
+      for (const name of names.slice(0, 5)) {
+        const exemplars = retrieveExemplars(corpus, { beat: "dialogue", characters: [name] }, { limit: 2, maxWords: 500 });
+        if (exemplars.length === 0) continue;
+        lines.push(`## ${name}`, "");
+        for (const entry of exemplars) {
+          lines.push(
+            `### ${entry.passage.source} (${entry.passage.beat}, ${entry.passage.wordCount} words)`,
+            "",
+            entry.passage.text.trim(),
+            "",
+            "---",
+            ""
+          );
+        }
+      }
+    }
+
+    await mkdir(paths.artifacts, { recursive: true });
+    await writeFile(path.join(paths.artifacts, "style-exemplar-pack.md"), lines.join("\n"), "utf8");
+  }
+
+  /**
+   * Write the deterministic style and continuity measurements for a chapter
+   * before an editing or validation run. Agents cannot call Studio endpoints
+   * from inside the runtime, so without these files they stop and ask the
+   * author to run measurements by hand.
+   */
+  async function writeChapterMeasurements(slug: string, state: StudioState, chapter: number | null): Promise<void> {
+    if (!chapter) return;
+    const padded = String(chapter).padStart(2, "0");
+    const chaptersDir = workspacePaths(slug).chapters;
+    const candidates = [`chapter-${padded}-edited.md`, `chapter-${padded}.md`, `chapter-${padded}-draft.md`, `chapter-${chapter}-edited.md`, `chapter-${chapter}-draft.md`, `chapter-${chapter}.md`];
+    const draftPath = candidates.map((name) => path.join(chaptersDir, name)).find((file) => existsSync(file));
+    if (!draftPath) return;
+    const text = await readFile(draftPath, "utf8");
+    const corpus = await readCorpus(slug);
+    let claimed: unknown;
+    try {
+      claimed = JSON.parse(await readFile(path.join(workspacePaths(slug).continuity, `chapter-${padded}-handoff.json`), "utf8"));
+    } catch {
+      try {
+        claimed = JSON.parse(await readFile(path.join(workspacePaths(slug).continuity, `chapter-${chapter}-handoff.json`), "utf8"));
+      } catch { claimed = undefined; }
+    }
+    const flow = validateFlow(state.ledger, chapter, text, claimed as Parameters<typeof validateFlow>[3]);
+    const style = corpus ? scoreAgainstFingerprint(text, corpus.fingerprint) : null;
+    await mkdir(chaptersDir, { recursive: true });
+    await writeFile(
+      path.join(chaptersDir, `chapter-${padded}-flow-report.md`),
+      [
+        `# Chapter ${chapter} flow report`,
+        "",
+        `**Draft measured:** ${path.basename(draftPath)}`,
+        `**Verdict:** ${flow.verdict.toUpperCase()}`,
+        "",
+        flow.issues.length === 0
+          ? "No structured continuity issues found against the previous handoff."
+          : flow.issues.map((issue) => `- **${issue.severity} (${issue.kind})**: ${issue.message} Fix: ${issue.fix}`).join("\n"),
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    await writeFile(path.join(chaptersDir, `chapter-${padded}-flow-report.json`), JSON.stringify(flow, null, 2), "utf8");
+    if (style) {
+      await writeFile(path.join(chaptersDir, `chapter-${padded}-style-report.md`), renderStyleReport(style), "utf8");
+      await writeFile(path.join(chaptersDir, `chapter-${padded}-style-report.json`), JSON.stringify(style, null, 2), "utf8");
+    }
+  }
+
   async function launchRuntime(slug: string, state: StudioState, options: { chapter: number | null; note?: string; role?: "analysis" | "drafting"; resumeSessionId?: string | null; resumeDelegatedSessions?: import("./state.js").DelegatedSession[]; authMethod?: "subscription" | "api_key" | null }) {
     if (isRunning()) throw new HttpError(409, "A run is already in progress.");
     if (pendingOutcome) {
@@ -340,6 +496,10 @@ export function createStudioApp() {
     }
     explicitlyHalted.delete(slug);
     await writeFormattingReference(slug, state);
+    await writeStyleExemplarPack(slug, state);
+    if ((options.role ?? "drafting") === "drafting") {
+      await writeChapterMeasurements(slug, state, options.chapter);
+    }
     await resolveFixedRuntimeErrors(slug);
     const role = options.role ?? "drafting";
     const provider = role === "analysis"
@@ -1397,9 +1557,12 @@ export function createStudioApp() {
     }
     if (!uploaded.length) throw new HttpError(400, "The selected files contained no readable text.");
     try {
-      await Promise.all(pendingCache.map(({ id, text }) => writeFile(path.join(cache, `${id}.json`), JSON.stringify({ text }), "utf8")));
+      // Store readable plain text, not one-line JSON. Agents read these files
+      // with a line-truncating reader; single-line JSON made every source look
+      // like its first 2,000 characters, so preparation missed most of the book.
+      await Promise.all(pendingCache.map(({ id, text }) => writeFile(path.join(cache, `${id}.md`), text, "utf8")));
     } catch (error) {
-      await Promise.all(pendingCache.map(({ id }) => unlink(path.join(cache, `${id}.json`)).catch(() => undefined)));
+      await Promise.all(pendingCache.map(({ id }) => unlink(path.join(cache, `${id}.md`)).catch(() => undefined)));
       throw error;
     }
 
@@ -1467,7 +1630,7 @@ export function createStudioApp() {
     await mkdir(cache, { recursive: true });
     await Promise.all(
       found.map((entry) =>
-        writeFile(path.join(cache, `${entry.source.driveId}.json`), JSON.stringify({ text: entry.text }), "utf8")
+        writeFile(path.join(cache, `${entry.source.driveId}.md`), entry.text, "utf8")
       )
     );
 
@@ -2583,7 +2746,12 @@ export function createStudioApp() {
 
   app.post("/api/run/stop", route(async (_req, res) => {
     const slug = await requireSlug();
-    if (!stopRun()) {
+    const stopped = stopRun();
+    const current = await loadState(slug);
+    // A dry run or a runtime that has already exited still leaves the saved
+    // state marked running; stopping it must settle that state instead of
+    // trapping the author behind a 409 when they switch providers.
+    if (!stopped && current.run.status !== "running") {
       await phaseLogQueue;
       throw new HttpError(409, "Nothing is running.");
     }
@@ -3090,13 +3258,13 @@ function withDerived(state: StudioState) {
 }
 
 function classifyManuscriptSection(heading: string): ExistingManuscriptSection["kind"] {
-  if (/^\s*#{0,3}\s*prologue\b/i.test(heading)) return "prologue";
-  if (/^\s*#{0,3}\s*chapter\b/i.test(heading)) return "chapter";
+  if (/^\s*#{0,3}\s*(?:[*_]{1,3})?\s*prologue\b/i.test(heading)) return "prologue";
+  if (/^\s*#{0,3}\s*(?:[*_]{1,3})?\s*chapter\b/i.test(heading)) return "chapter";
   return "section";
 }
 
 function isManuscriptStoryHeading(heading: string): boolean {
-  return /^\s*#{0,3}\s*(?:prologue|chapter|chapitre|capítulo|kapitel|part|epilogue|interlude)\b/i.test(heading);
+  return /^\s*#{0,3}\s*(?:[*_]{1,3})?\s*(?:prologue|chapter|chapitre|capítulo|kapitel|part|epilogue|interlude)\b/i.test(heading);
 }
 
 interface FlatNode {
@@ -3130,11 +3298,17 @@ function isReadable(mimeType: string): boolean {
 }
 
 async function readCached(slug: string, driveId: string): Promise<string | undefined> {
+  const cache = workspacePaths(slug).driveCache;
   try {
-    const raw = await readFile(path.join(workspacePaths(slug).driveCache, `${driveId}.json`), "utf8");
-    return (JSON.parse(raw) as { text: string }).text;
+    return await readFile(path.join(cache, `${driveId}.md`), "utf8");
   } catch {
-    return undefined;
+    // Workspaces created before readable caches still hold one-line JSON.
+    try {
+      const raw = await readFile(path.join(cache, `${driveId}.json`), "utf8");
+      return (JSON.parse(raw) as { text: string }).text;
+    } catch {
+      return undefined;
+    }
   }
 }
 

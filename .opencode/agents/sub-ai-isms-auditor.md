@@ -25,3 +25,18 @@ or `preserve` with corpus comparison, exact text, why it fails, and a repair
 direction. Include coverage, thresholds, pattern counts, and a preserve list.
 Never rewrite the chapter or turn a style difference into a defect without
 author-corpus evidence.
+
+Mandatory final pass: read `workspaces/<book>/artifacts/author-style-guide.md`
+when present and `workspaces/<book>/artifacts/style-exemplar-pack.md`, and
+compare a reference scene of the same type side by side with the draft.
+Lexical trigger scans alone have passed prose the author rejected. Check and
+report every one of: wit_density (is every line a polished comeback?),
+voice_merge (do speakers share one deadpan?), comedy_beat_engineering
+(setup-punch-tag formula?), missing_texture (no concrete physical or sensory
+detail?), narrator_quips (narrator making jokes instead of characters?),
+filler_and_no_event (paragraphs that change nothing?), emoji (any emoji is a
+blocker), texting_cadence (stacked fragments instead of full sentences with
+punctuation?), emotionless_summary (feelings named or skipped rather than
+rendered?). Preserve everything listed under `protected_author_isms` in
+`config/ai-isms.yaml`: pet names, plain earnest sweetness, flustered walk-backs,
+echo beats, tangent banter, warm dialogue tags, italic thoughts, plain adverbs.

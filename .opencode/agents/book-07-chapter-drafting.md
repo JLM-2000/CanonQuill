@@ -5,8 +5,8 @@ color: accent
 steps: 40
 permission:
   edit:
-    "workspaces/**": allow
     "*": ask
+    "workspaces/**": allow
   bash:
     "*": deny
     "npm run studio*": allow
@@ -47,6 +47,18 @@ next to the author's actual prose. Load all required inputs, in this order:
 3. **The measured fingerprint**, `workspaces/<book>/artifacts/style-fingerprint.md`.
    Concrete targets: mean sentence length, fragment rate, dialogue share, tag
    habits, adverb and filter-verb rates.
+3a. **The author style guide**, `workspaces/<book>/artifacts/author-style-guide.md`,
+   when present. It is the book-specific voice guide, protected-habit list and
+   continuity checklist. Follow it alongside the measured fingerprint.
+3b. **The style exemplar pack**, `workspaces/<book>/artifacts/style-exemplar-pack.md`.
+   These are real passages from the author's prose selected per beat. Before
+   writing each scene type (dialogue-heavy banter, phone texting, tender
+   morning scene, intimate scene, group scene), read at least one matching
+   reference scene side by side with your plan for the scene. Match the
+   distribution of the author's writing, not an anti-AI-ism ideal: plain and
+   earnest direct sweetness, wandering tangent banter, warm dialogue tags,
+   flustered walk-backs, echo beats, specific physical detail. Never borrow
+   events, names, images or phrasing from the exemplars.
 4. **Formatting references**, `workspaces/<book>/artifacts/formatting-references.md`,
    when present. This is measured from every selected source, including uploaded
    and Drive-extracted planning or reference documents, not only the voice corpus.
@@ -129,7 +141,16 @@ from being written against stale canon.
 - Engage the previous chapter's open question, answer it, advance it, or have
   a character consciously defer it. Do not let it evaporate.
 - Give each character a distinct register and hold it. If two characters could
-  swap lines without anyone noticing, the dialogue has failed.
+  swap lines without anyone noticing, the dialogue has failed. Do not compress
+  dialogue into a wit duel where every line is a polished comeback and both
+  voices merge into one deadpan; this author's characters are mostly plain,
+  earnest or goofy, and sharp comebacks are rare seasoning.
+- Hard voice rules: never write emoji anywhere. Text messages are full
+  sentences with punctuation and CAPS for emphasis, never stacked one-word
+  fragment texts. Every paragraph must change something (action, location,
+  knowledge, relationship, mood or decision); cut vague filler that only
+  restates ambience or emotion. Render emotion through behavior, physical
+  detail, thought or choice, not a summary label.
 - Render emotion through behaviour, choice and physical detail. Do not name a
   feeling the page has not earned.
 - Vary sentence length deliberately. Uniform cadence is the clearest machine

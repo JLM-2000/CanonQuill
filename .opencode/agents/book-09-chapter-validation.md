@@ -5,10 +5,10 @@ color: success
 steps: 55
 permission:
   edit:
+    "*": deny
     "workspaces/**/artifacts/validation/**": allow
     "workspaces/**/artifacts/chapters/*-validation.md": allow
     "workspaces/**/artifacts/chapters/*-validation.json": allow
-    "*": deny
   bash: deny
   task:
     "*": deny
@@ -35,6 +35,7 @@ Required inputs:
 - `workspaces/<book>/artifacts/validation-rubric.md`
 - `workspaces/<book>/artifacts/chapter-plan.md`
 - prior approved chapters and continuity notes, when present
+- `workspaces/<book>/artifacts/chapters/chapter-XX-style-report.md`, `.json` and `chapter-XX-flow-report.md`/`.json`, written by the Studio deterministic measurements before the run
 - edit notes and AI-ism cleanup notes for the current chapter, when present
 
 Required subaudits:

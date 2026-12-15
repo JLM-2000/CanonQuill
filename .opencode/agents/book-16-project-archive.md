@@ -5,8 +5,8 @@ color: success
 steps: 24
 permission:
   edit:
-    "workspaces/**": allow
     "*": ask
+    "workspaces/**": allow
   bash: deny
   task:
     "*": deny

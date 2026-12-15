@@ -5,12 +5,12 @@ color: success
 steps: 24
 permission:
   edit:
+    "*": deny
     "workspaces/**/artifacts/final/manuscript.docx": allow
     "workspaces/**/artifacts/final/docx-manifest.json": allow
-    "*": deny
   bash:
-    "npm run docx": allow
     "*": deny
+    "npm run docx": allow
   task:
     "*": deny
     "sub-proofreader": allow

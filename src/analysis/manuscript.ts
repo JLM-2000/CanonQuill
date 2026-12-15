@@ -250,7 +250,15 @@ export function analyseManuscript(text: string): ManuscriptAnalysis {
     chapters.push({ index: 1, heading: "Untitled", wordCount: words(story).length, offset: 0 });
   }
 
-  const complete = assessCompleteness(mainStory, chapters);
+  // A markdown title page before the first explicit chapter heading is front
+  // matter, not chapter 1. Counting it shifts the continuation chapter number
+  // and makes a one-chapter draft look like two sections.
+  const explicitStart = chapters.findIndex((entry) => isExplicitChapterHeading(entry.heading));
+  const storyChapters = explicitStart > 0
+    ? chapters.slice(explicitStart).map((entry, index) => ({ ...entry, index: index + 1 }))
+    : chapters;
+
+  const complete = assessCompleteness(mainStory, storyChapters);
 
   return {
     totalWords: words(text).length,
@@ -258,7 +266,7 @@ export function analyseManuscript(text: string): ManuscriptAnalysis {
     storyEndOffset,
     backMatter,
     epilogue,
-    chapters,
+    chapters: storyChapters,
     lastChapterComplete: complete.complete,
     completenessReason: complete.reason,
     tail: tailOf(mainStory, 400),
@@ -268,7 +276,7 @@ export function analyseManuscript(text: string): ManuscriptAnalysis {
 }
 
 function isExplicitChapterHeading(heading: string | null): boolean {
-  return Boolean(heading && /^\s*#{0,3}\s*(chapter|chapitre|capítulo|kapitel|part|book|prologue|epilogue|interlude)\b/i.test(heading));
+  return Boolean(heading && /^\s*#{0,3}\s*(?:[*_]{1,3})?\s*(chapter|chapitre|capítulo|kapitel|part|prologue|epilogue|interlude)\b/i.test(heading));
 }
 
 /**

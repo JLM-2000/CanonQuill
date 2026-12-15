@@ -41,7 +41,7 @@ const abstractNouns = [
   "connection", "emotion", "feeling", "moment", "energy", "atmosphere"
 ];
 
-const contractionPattern = /\b[a-z]+'(?:s|t|re|ve|ll|d|m|n)\b/gi;
+const contractionPattern = /\b[a-z]+['’](?:s|t|re|ve|ll|d|m|n)\b/gi;
 const similePattern = /\b(?:like a|like the|as if|as though|the way a|the way the)\b/gi;
 const lyAdverbPattern = /\b[a-z]{3,}ly\b/gi;
 
@@ -113,7 +113,6 @@ export const comparableMetrics = [
   ["texture.contractionsPer1k", "contractions"],
   ["texture.commasPer1k", "commas"],
   ["texture.emDashesPer1k", "em dashes"],
-  ["texture.typeTokenRatio", "vocabulary variety"]
 ] as const satisfies ReadonlyArray<readonly [string, string]>;
 
 export type ComparableMetric = (typeof comparableMetrics)[number][0];

@@ -35,6 +35,14 @@ describe("chapter detection", () => {
     expect(analysis.chapters[0].heading).toBe("CHAPTER I");
   });
 
+  it("does not count a markdown title page before the first chapter", () => {
+    const text = chapter("# The Book Title", "A Writer") + chapter("# **CHAPTER I**", prose) + chapter("# **CHAPTER II**", prose);
+    const analysis = analyseManuscript(text);
+    expect(analysis.chapters).toHaveLength(2);
+    expect(analysis.chapters[0].heading).toBe("# **CHAPTER I**");
+    expect(analysis.chapters[0].index).toBe(1);
+  });
+
   it("finds all-caps headings", () => {
     const text = chapter("THE HARBOUR OFFICE", prose) + chapter("WHAT MARA KNEW", prose);
     expect(analyseManuscript(text).chapters).toHaveLength(2);

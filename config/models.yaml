@@ -4,27 +4,27 @@ roles:
   drafting:
     description: Chapter prose from approved canon, handoffs, and style exemplars.
     anthropic: claude-opus-5
-    openai: gpt-5.6-sol
+    openai: gpt-6.3-astra
 
   editing:
     description: Revision from measured style, flow, and validation reports.
     anthropic: claude-sonnet-5
-    openai: gpt-5.6-terra
+    openai: gpt-6.3-astra
 
   validation:
     description: Read-only review of canon, boundaries, plot, and prose evidence.
     anthropic: claude-sonnet-5
-    openai: gpt-5.6-terra
+    openai: gpt-6.3-astra
 
   analysis:
     description: Extracting claims, provenance, conflicts, and source summaries.
     anthropic: claude-haiku-4-5
-    openai: gpt-5.6-luna
+    openai: gpt-6.3-astra
 
   orchestration:
     description: Routing phases and checking artifact status.
     anthropic: claude-haiku-4-5
-    openai: gpt-5.6-luna
+    openai: gpt-6.3-astra
 
 providers:
   anthropic:
@@ -86,6 +86,17 @@ providers:
         env: OPENAI_API_KEY
         setup: Create a key at platform.openai.com and export it.
     models:
+      - id: gpt-6.3-astra
+        label: GPT-6.3 Astra
+        context: 1.05M
+        input_per_mtok: null
+        output_per_mtok: null
+        verified: 2026-12-15
+        notes: >
+          The strongest OpenAI model available through the ChatGPT plan in
+          OpenCode. Default for every role when the author asks for Astra 6.3.
+          Per-token pricing is not published in this catalog; a ChatGPT plan
+          has no marginal per-token charge.
       - id: gpt-5.6-sol
         label: GPT-5.6 Sol
         context: 1.05M

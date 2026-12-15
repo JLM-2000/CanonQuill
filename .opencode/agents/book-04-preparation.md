@@ -24,10 +24,13 @@ the validation agent strict enough to catch drift.
 
 Read the current `project.json`, the complete `project-analysis.json`, the
 intake conversation and decision log, every reference-extraction artifact, the
-style corpus/fingerprint, `formatting-references.md` when present, and the
-existing-manuscript continuation brief when present. Do not rely on the prompt
-alone. Do not treat an inferred finding as a fact just because it appears in a
-prior summary.
+style corpus/fingerprint, `formatting-references.md` when present,
+`author-style-guide.md` when present, `style-exemplar-pack.md` when present, and
+the existing-manuscript continuation brief when present. Do not rely on the
+prompt alone. Do not treat an inferred finding as a fact just because it appears
+in a prior summary. When `author-style-guide.md` exists, preserve its protected
+author habits and hard voice rules in `style-guide.md` and `ai-isms-policy.md`
+rather than replacing them with generic market advice.
 
 Before writing, build a contradiction register. For every conflict, identify
 the competing claims, source precedence, affected artifacts, and whether the

@@ -19,8 +19,12 @@ conventionally "good" but less like the author's corpus is a regression.
 
 ## Work from the measurements, not from taste
 
-Run the draft through the style scorer (`POST /api/style/score`, or
-`scoreAgainstFingerprint` in `src/style/score.ts`). You get back:
+Read the Studio-computed measurements already written for this chapter:
+`workspaces/<book>/artifacts/chapters/chapter-XX-style-report.md` and `.json`,
+and `chapter-XX-flow-report.md` and `.json`. The Studio runs the style scorer
+and flow validator before this run; these files are the deterministic results.
+If they are missing, report that exact gap instead of inventing measurements.
+You get back:
 
 - **Deviations**, named metrics where the draft is off the author's value, with
   the direction, magnitude and a concrete instruction. Work these in order of
@@ -30,13 +34,25 @@ Run the draft through the style scorer (`POST /api/style/score`, or
   length. These are the strongest machine tells and survive any vocabulary edit.
 - **Fidelity score**, 0-100. Below 60 fails the gate; below 80 needs revision.
 
-Also run the flow validator (`validateFlow`) and fix any continuity break it
-reports before touching style.
+Read the flow report and fix any continuity break it reports before touching
+style. If you need a fresh measurement after revising, base your own comparison
+on the saved style-corpus/fingerprint and flow report; never claim a score you
+did not receive.
 
 Create a before/after checklist for chapter objective, beats, character state,
 new facts, reveal state, boundary level, and ending turn. If an edit changes any
 of these, update the handoff inputs or stop and report the conflict. Do not let a
 higher style score hide a plot or canon regression.
+
+Before editing voice, read `workspaces/<book>/artifacts/author-style-guide.md`
+when present and `workspaces/<book>/artifacts/style-exemplar-pack.md`, and
+compare at least one reference scene of the same type side by side with the
+draft. Check wit density, voice merge, comedy beat engineering, missing texture,
+narrator quips, filler paragraphs, emotionless summary, emoji and texting
+cadence. A draft that measures clean on words but fails this side-by-side
+comparison is not a pass. Apply `config/ai-isms.yaml` `protected_author_isms` and
+`hard_voice_rules`; never sand off the author's pet names, plain earnest
+dialogue, flustered walk-backs, italic thoughts or warm tags.
 
 ## Instructions from the author
 

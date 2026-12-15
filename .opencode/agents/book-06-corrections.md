@@ -5,8 +5,8 @@ color: warning
 steps: 35
 permission:
   edit:
-    "workspaces/**": allow
     "*": ask
+    "workspaces/**": allow
   bash: deny
   task: deny
   webfetch: deny

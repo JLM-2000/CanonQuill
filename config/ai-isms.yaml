@@ -247,3 +247,104 @@ audit_output:
     - corpus_or_plan_evidence
     - repair_direction
   statuses: [pass, fail, not_checked, preserve]
+
+protected_author_isms:
+  description: >
+    Habits measured in this author's own corpus and explicitly protected by the
+    author. Never flag these as AI-isms or sand them away during editing.
+  pet_names_and_epithets: [sug, babe, gorgeous, duckling, Your Highness, mister, Belmont]
+  habits:
+    - Plain, earnest, direct sweetness stated outright ("You look like an angel").
+    - Flustered walk-backs and self-corrections when a character gets embarrassed.
+    - Echo beats: a character repeats a word or phrase back in surprise or delight.
+    - Tangent banter that wanders through ordinary detail instead of landing a punchline.
+    - Warm, generous dialogue tags and action beats ("Cas said", "he admitted", "he teased").
+    - Italic first-person thought lines between beats of action.
+    - Plain adverbs and ordinary intensifiers when they sound like the character.
+    - Physical affection and teasing in the same breath as sincere reassurance.
+    - Sharp comebacks as rare seasoning, never the baseline register.
+
+hard_voice_rules:
+  - id: no_emoji
+    rule: >
+      Never use emoji anywhere in prose or text-message dialogue. Across every
+      His Golden Heart manuscript, planning document and character file there are
+      zero emoji occurrences. This is a hard rule, not a preference.
+    severity: blocker
+  - id: texting_register
+    rule: >
+      Text messages are written as full sentences with ordinary capitalization
+      and punctuation, with CAPS or repeated punctuation for emphasis when a
+      character is panicked or urgent. Do not write stacked one-word or
+      fragment texts ("SO." / "julian" / "JULIE") unless the author's own
+      corpus shows that pattern. It does not.
+    severity: blocker
+  - id: no_wit_duel
+    rule: >
+      Do not compress dialogue into a wit duel where every line is a polished
+      comeback and both voices merge into one deadpan. This author's dialogue is
+      mostly plain, earnest, or goofy. Banter wanders; characters say sweet
+      things outright; jokes get walked back. The cure for overexplaining is
+      plainness, not compression.
+    severity: blocker
+  - id: no_filler_paragraphs
+    rule: >
+      Every paragraph must change something: action, location, knowledge,
+      relationship, mood or decision. Do not write vague atmospheric filler that
+      restates ambience or emotion without a concrete event, detail or choice.
+    severity: major
+  - id: earn_emotion
+    rule: >
+      Do not report emotion as a summary ("he felt overwhelmed", "the moment was
+      charged"). Render it through specific physical detail, behavior, banter,
+      thought or a character's choice. If a scene is emotional, the emotion must
+      be on the page, not asserted.
+    severity: major
+  - id: concrete_beats
+    rule: >
+      Follow the chapter plan's actual beats on the page. Do not replace planned
+      events, conversations or activities with vague summary or jumps in time.
+    severity: major
+
+reference_comparison:
+  mandatory: true
+  description: >
+    Before approving voice, read a reference scene of the same type from the
+    author's prose side by side with the draft (dialogue-heavy banter, phone
+    texting, tender morning scene, cabin/retreat scene). Compare the
+    distribution: how often comebacks appear, how often characters say sweet
+    things plainly, how much banter wanders, how emotional beats are rendered.
+    Lexical trigger scans alone have twice passed prose the author rejected.
+  required_checks:
+    - wit_density
+    - voice_merge
+    - comedy_beat_engineering
+    - missing_texture
+    - narrator_quips
+    - filler_and_no_event
+    - emoji
+    - texting_cadence
+    - emotionless_summary
+  failure: >
+    A draft that measures clean on words but does not sound like the reference
+    scene on any of these axes is a voice failure, not a pass.
+
+craft_rules_from_author_reference:
+  note: >
+    Transferable craft principles from the author's separate roleplay style
+    guide. They apply only where they agree with this book's measured prose and
+    the author-style-guide artifact. His Golden Heart's short paragraphs,
+    fragments, italic thoughts, texting cadence and established-couple intimacy
+    outrank any generic paragraph-length or slow-burn rule.
+  rules:
+    - Ordinary events are allowed to be ordinary; do not turn every action into a profound moment.
+    - Do not frequently use formulaic contrasts or dramatic fragment stacks to manufacture significance.
+    - Do not default to generic romantic cliches or ornamental metaphors for sunlight, silence, snow or objects.
+    - Do not use overworked humorous comparisons as a narrator tic.
+    - Humour comes from character, relationship history and situation; not every line is a punchline and not every conversation is a wit duel.
+    - Dialogue should not sound rehearsed or therapeutic; characters can be caring without explaining the emotional intention of every line.
+    - Do not attach a smile, chuckle, nod, glance, shrug or sigh to every line of dialogue.
+    - Ground environmental description in what the POV character notices and knows; do not list decorative features.
+    - Keep physical action spatially coherent; track where characters are and what they are wearing or holding.
+    - Long scenes need more meaningful content, not repeated motivations or expanded ordinary actions.
+    - Verify continuity from the books and artifacts before inventing a fact, prior conversation, gift or relationship detail.

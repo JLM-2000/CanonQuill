@@ -473,7 +473,7 @@ describe("studio api", () => {
     expect(result.body.choice.routing).toBe("split");
     expect(result.body.choice.analysisProvider).toBe("openai");
     expect(result.body.choice.draftingProvider).toBe("anthropic");
-    expect(result.body.resolvedModels.analysis).toBe("gpt-5.6-luna");
+    expect(result.body.resolvedModels.analysis).toBe("gpt-6.3-astra");
     expect(result.body.resolvedModels.drafting).toBe("claude-opus-5");
   });
 
@@ -488,7 +488,7 @@ describe("studio api", () => {
     const analysis = await call("/api/run/runtime?role=analysis");
     const drafting = await call("/api/run/runtime?role=drafting");
     expect(analysis.body.provider).toBe("openai");
-    expect(analysis.body.model).toBe("gpt-5.6-luna");
+    expect(analysis.body.model).toBe("gpt-6.3-astra");
     expect(drafting.body.provider).toBe("anthropic");
   });
 
@@ -1013,7 +1013,7 @@ describe("studio api", () => {
     await call("/api/engine", { method: "PATCH", body: { provider: "anthropic", models: { drafting: "claude-fable-5" } } });
     const { body } = await call("/api/engine", { method: "PATCH", body: { provider: "openai" } });
     expect(body.choice.models).toEqual({});
-    expect(body.resolvedModels.drafting).toBe("gpt-5.6-sol");
+    expect(body.resolvedModels.drafting).toBe("gpt-6.3-astra");
   });
 
   it("404s unknown routes as JSON", async () => {
@@ -1513,7 +1513,7 @@ describe("run halt and resume", () => {
     const resumed = await call("/api/run/resume", { method: "POST" });
     expect(resumed.body.resumed).toBe(true);
     expect(resumed.body.state.run.role).toBe("drafting");
-    expect(resumed.body.model).toBe("gpt-5.6-sol");
+    expect(resumed.body.model).toBe("gpt-6.3-astra");
     await call("/api/run/stop", { method: "POST" });
   });
 });
@@ -1550,7 +1550,14 @@ describe("starting the writing run", () => {
     await ready();
     const { loadState: load, saveState: save } = await import("../src/studio/state.js");
     const state = await load("test-book");
-    state.engine = { ...state.engine, provider: "openai", authMethod: "api_key", draftingProvider: "openai", draftingAuthMethod: "api_key" };
+    state.engine = {
+      ...state.engine,
+      provider: "openai",
+      authMethod: "api_key",
+      draftingProvider: "openai",
+      draftingAuthMethod: "api_key",
+      models: { drafting: "gpt-5.6-sol" }
+    };
     await save(state);
 
     const { body } = await call("/api/run/estimate");
@@ -1578,7 +1585,7 @@ describe("starting the writing run", () => {
 
     const started = await call("/api/preparation/run", { method: "POST" });
     expect(started.status).toBe(200);
-    expect(started.body.model).toBe("gpt-5.6-luna");
+    expect(started.body.model).toBe("gpt-6.3-astra");
     expect(started.body.run.role).toBe("analysis");
     expect(started.body.run.chapter).toBeNull();
     await call("/api/run/stop", { method: "POST" });

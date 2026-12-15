@@ -98,7 +98,8 @@ export function splitParagraphs(text: string): Paragraph[] {
 
 /** Lowercased word tokens, apostrophes preserved so contractions survive. */
 export function words(text: string): string[] {
-  return text.toLowerCase().match(/[a-zÀ-ɏ]+(?:'[a-z]+)*/gi) ?? [];
+  const normalised = text.replace(/[’‘`´]/g, "'").toLowerCase();
+  return normalised.match(/[a-zÀ-ɏ]+(?:'[a-z]+)*/gi) ?? [];
 }
 
 /**

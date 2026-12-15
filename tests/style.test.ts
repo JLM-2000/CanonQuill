@@ -273,3 +273,13 @@ describe("style scoring", () => {
     expect(report.fidelity).toBeLessThanOrEqual(100);
   });
 });
+
+
+describe("apostrophe normalisation", () => {
+  it("counts contractions written with curly apostrophes", () => {
+    const straight = computeMetrics("He didn't want to go, but she couldn't stop him and they'd already left.");
+    const curly = computeMetrics("He didn’t want to go, but she couldn’t stop him and they’d already left.");
+    expect(curly.texture.contractionsPer1k).toBe(straight.texture.contractionsPer1k);
+    expect(curly.texture.contractionsPer1k).toBeGreaterThan(0);
+  });
+});

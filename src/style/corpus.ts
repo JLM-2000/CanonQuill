@@ -199,10 +199,31 @@ function detectSpeakers(text: string): string[] {
   const stop = new Set([
     "the", "and", "but", "he", "she", "they", "it", "we", "you", "i", "a", "an",
     "his", "her", "their", "no", "yes", "then", "when", "what", "why", "how",
-    "god", "sir", "maam", "mister", "miss", "mrs", "mr", "dr", "okay", "oh"
+    "god", "sir", "maam", "mister", "miss", "mrs", "mr", "dr", "okay", "oh",
+    "well", "just", "even", "still", "only", "now", "here", "there", "this",
+    "that", "these", "those", "one", "two", "something", "nothing", "everything",
+    "anyone", "someone", "maybe", "please", "thank", "thanks", "sorry", "right",
+    "left", "wait", "come", "look", "let", "yeah", "yep", "nope", "hey", "hi",
+    "hello", "good", "great", "fine", "sure", "really", "actually", "because",
+    "before", "after", "until", "though", "although", "while", "since", "his",
+    "her", "him", "them", "us", "our", "your", "my", "me", "mine", "ours",
+    "yours", "theirs", "its", "it's", "that's", "there's", "i'm", "i'll",
+    "i've", "don't", "can't", "won't", "didn't", "doesn't", "isn't", "aren't",
+    "wasn't", "weren't", "couldn't", "wouldn't", "shouldn't", "haven't",
+    "hasn't", "hadn't", "fuck", "fucking", "shit", "hell", "damn", "bastard",
+    "all", "any", "some", "more", "most", "much", "many", "very", "too", "not",
+    "did", "don", "does", "for", "like", "are", "was", "were", "have", "has",
+    "had", "will", "would", "could", "should", "can", "may", "might", "must",
+    "do", "who", "where", "which", "with", "without", "from", "into", "onto",
+    "over", "under", "about", "after", "before", "again", "also", "always",
+    "never", "ever", "every", "each", "both", "either", "neither", "another",
+    "other", "others", "such", "same", "own", "out", "off", "on", "in", "at",
+    "by", "to", "of", "as", "if", "or", "up", "down", "away", "back", "quite",
+    "rather", "almost", "enough", "few", "little", "big", "small", "bad", "new",
+    "old", "first", "last", "next", "even", "only", "still", "too", "very"
   ]);
   const counts = new Map<string, number>();
-  const pattern = /(?<![.!?]["”]?\s)(?<!^)\b([A-Z][a-zÀ-ɏ]{2,})\b/gm;
+  const pattern = /\b([A-Z][a-zÀ-ɏ]{2,})\b/g;
   let match: RegExpExecArray | null;
 
   while ((match = pattern.exec(text)) !== null) {

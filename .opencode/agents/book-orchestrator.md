@@ -5,16 +5,16 @@ color: primary
 steps: 40
 permission:
   edit:
+    "*": ask
     "workspaces/**/artifacts/**": allow
     "workspaces/**/logs/**": deny
-    "*": ask
   bash:
+    "*": ask
     "npm run validate:workflow": allow
     "npm test": allow
     "npm run build": allow
     "git status*": allow
     "git diff*": allow
-    "*": ask
   task:
     "*": deny
     "book-*": allow

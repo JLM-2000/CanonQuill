@@ -15,6 +15,10 @@ every important fact.
 
 Read `project.json`, `project-analysis.json`, the selected source inventory, and
 every cached or explicitly selected source. Never read an unselected Drive file.
+Each selected source's readable text is cached at
+`workspaces/<book>/drive-cache/<driveId>.md`; match the driveId through
+`project.json` and read the relevant sections of large books with bounded
+offset/limit reads instead of guessing from a short opening.
 For preparation repair, use the cached source files only. Do not request Drive
 permission or attempt a Drive read; if a selected source is not cached, record the
 access gap in the required manifest and stop with that explicit failure.

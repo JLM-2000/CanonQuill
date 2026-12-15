@@ -6,9 +6,9 @@ steps: 28
 permission:
   edit: deny
   bash:
+    "*": ask
     "git status*": allow
     "git diff*": allow
-    "*": ask
   task: deny
   webfetch: deny
   websearch: deny

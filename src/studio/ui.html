@@ -3597,6 +3597,7 @@ function runPanel(run) {
   const finishedTime = finishedAt && Number.isFinite(Date.parse(finishedAt))
     ? new Date(finishedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })
     : "";
+  if (!running && !runTraceOpen) return runTraceToggle(run);
   if (!running) return `<div class="card">
     <div class="spread" style="margin-bottom:8px">
       ${runTraceMeta(run)}
@@ -4032,16 +4033,12 @@ function viewChapters() {
   const packageReviewed = Boolean(PREPARATION?.ready && S.preparationReviewed);
   const preparationReadyForReview = run.status !== "running" && Boolean(PREPARATION?.ready && !S.preparationReviewed);
   const nextChapter = cs.find((chapter) => chapter.status !== "approved")?.number ?? null;
-  // A successful run is a result, not another invitation to start the same work.
-  const hasRunResult = ["halted", "complete"].includes(run.status);
+  // A halted or finished run shows its result, not another invitation to start.
+  const runSummary = live || Boolean(haltCard) || completedRun;
   const writingCard = preparationReadyForReview
     ? preparationReviewCard()
-    : live || runTraceOpen
-      ? runPanel(run)
-      : hasRunResult
-        ? ""
-        : packageReviewed ? startCard(cs.length > 0, mode, nextChapter) : preparationCard();
-  const traceToggle = !live && !runTraceOpen && hasRunResult ? runTraceToggle(run) : "";
+    : runSummary ? runPanel(run) : packageReviewed ? startCard(cs.length > 0, mode, nextChapter) : preparationCard();
+  const traceToggle = "";
   // A file can appear before the orchestrator has finished its writing and
   // editing passes. Keep it out of the author-facing output until the run ends.
   const finishedOutput = run.status === "running" ? "" : outputCard();
