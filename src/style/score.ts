@@ -60,6 +60,15 @@ const weights: Record<string, number> = {
   "texture.lyAdverbsPer1k": 1.0
 };
 
+/** Being below the author's rate on these is not a defect. */
+const lowConcernBelow = new Set([
+  "texture.abstractNounsPer1k",
+  "texture.lyAdverbsPer1k",
+  "texture.filterVerbsPer1k",
+  "texture.similesPer1k",
+  "texture.emDashesPer1k"
+]);
+
 export interface ScoreOptions {
   /** Drift tolerated before a deviation is reported. Default 0.25. */
   tolerance?: number;
@@ -106,7 +115,7 @@ export function scoreAgainstFingerprint(
       draft: draftValue,
       author: authorValue,
       drift: Math.round(drift * 100) / 100,
-      severity: severityFor(Math.abs(drift), weights[metric] ?? 1),
+      severity: drift < 0 && lowConcernBelow.has(metric) ? "minor" : severityFor(Math.abs(drift), weights[metric] ?? 1),
       direction: drift > 0 ? "above" : "below",
       instruction: instructionFor(metric, label, drift > 0, draftValue, authorValue)
     });
@@ -254,6 +263,7 @@ function rank(severity: Severity): number {
 function computeFidelity(deviations: StyleDeviation[], repetitions: RepetitionFinding[]): number {
   let penalty = 0;
   for (const deviation of deviations) {
+    if (deviation.direction === "below" && lowConcernBelow.has(deviation.metric)) continue;
     const weight = weights[deviation.metric] ?? 1;
     penalty += Math.min(Math.abs(deviation.drift), 2) * weight * 7;
   }

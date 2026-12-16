@@ -495,6 +495,14 @@ export function createStudioApp() {
       pendingOutcome = null;
     }
     explicitlyHalted.delete(slug);
+    // A new run or an explicit resume supersedes the previous runtime halt.
+    // Mark historical provider/runtime halt errors resolved so the workflow
+    // does not refuse to retry after the author has addressed the cause.
+    await resolveErrors(
+      slug,
+      (entry) => entry.agent === "runtime" && entry.event === "run_halted" && !entry.resolvedAt,
+      "A new run was started after the previous runtime halt; the earlier halt is superseded."
+    );
     await writeFormattingReference(slug, state);
     await writeStyleExemplarPack(slug, state);
     if ((options.role ?? "drafting") === "drafting") {

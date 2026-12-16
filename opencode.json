@@ -5,12 +5,20 @@
   "autoupdate": "notify",
   "snapshot": true,
   "watcher": {
-    "ignore": ["node_modules/**", "dist/**", ".canon-quill/**", ".git/**"]
+    "ignore": [
+      "node_modules/**",
+      "dist/**",
+      ".canon-quill/**",
+      ".git/**"
+    ]
   },
   "mcp": {
     "canon_drive": {
       "type": "local",
-      "command": ["node", "dist/mcp/drive-server.js"],
+      "command": [
+        "node",
+        "dist/mcp/drive-server.js"
+      ],
       "enabled": true,
       "timeout": 30000
     }
@@ -23,5 +31,6 @@
   "tool_output": {
     "max_lines": 1200,
     "max_bytes": 50000
-  }
+  },
+  "subagent_depth": 2
 }

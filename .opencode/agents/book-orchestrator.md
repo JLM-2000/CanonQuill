@@ -2,7 +2,7 @@
 description: Primary Canon Quill orchestrator; enforces evidence-backed phase contracts and never bypasses author gates.
 mode: primary
 color: primary
-steps: 40
+steps: 100
 permission:
   edit:
     "*": ask

@@ -2,7 +2,7 @@
 description: Chapter editing agent; repairs measured style and continuity drift without sanding away author-specific voice.
 mode: subagent
 color: accent
-steps: 40
+steps: 60
 permission:
   edit:
     "*": ask

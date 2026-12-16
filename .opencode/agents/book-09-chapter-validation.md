@@ -2,7 +2,7 @@
 description: Read-only chapter quality gate; proves plot, canon, continuity, style, dialogue, boundaries, and proofread status with exact evidence.
 mode: subagent
 color: success
-steps: 55
+steps: 80
 permission:
   edit:
     "*": deny
